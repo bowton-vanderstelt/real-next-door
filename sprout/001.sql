@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS neighborhoods(id INTEGER PRIMARY KEY,name TEXT);
+INSERT OR IGNORE INTO neighborhoods VALUES(1,'Maple Grove');
+CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY,handle TEXT UNIQUE,secret TEXT,role TEXT,profile TEXT,area INTEGER REFERENCES neighborhoods);
+CREATE TABLE IF NOT EXISTS guardians(parent INTEGER REFERENCES accounts,child INTEGER REFERENCES accounts,PRIMARY KEY(parent,child));
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,account INTEGER REFERENCES accounts,expires INTEGER);

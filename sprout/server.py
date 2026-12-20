@@ -1,3 +1,4 @@
+import market
 import hashlib, secrets, json, sqlite3, time, re, os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from http.cookies import SimpleCookie
@@ -13,6 +14,10 @@ with db:
         db.execute('INSERT OR IGNORE INTO accounts VALUES(?,?,NULL,?,?,1)',
                    (i,'demo'+str(i),roles[i-1],json.dumps(dict(name=name,avatar='🌻',skill='Watering',day='Saturday'))))
     db.execute('INSERT OR IGNORE INTO guardians VALUES(3,1)')
+
+db.executescript((root/'002.sql').read_text())
+with db:
+    market.start(db)
 
 def digest(password,salt):
     return hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),600000).hex()
@@ -62,7 +67,7 @@ class App(BaseHTTPRequestHandler):
             return self.reply(None,cookie='')
         if path in ('/demo','/signup','/login'):
             if path=='/demo':
-                uid=roles.index(d['role'])+1
+                uid={'Leo':-1,'Ari':-2}.get(d['role']) or roles.index(d['role'])+1
             else:
                 alias=d['alias'].lower()
                 pw=d['password']
@@ -88,8 +93,8 @@ class App(BaseHTTPRequestHandler):
                 if d[key] not in options: raise ValueError
                 p[key]=d[key]
             q('UPDATE accounts SET profile=? WHERE id=?',(json.dumps(p),uid))
-        elif path not in ('/me','/demo','/signup','/login'): return self.reply({},404)
-        extra={}
+        elif path not in ('/me','/demo','/signup','/login','/act'): return self.reply({},404)
+        extra=market.market(db,uid,d if path=='/act' else None)
         if role=='Guardian':
             extra['child']=[json.loads(r[0])['name'] for r in q('SELECT profile FROM accounts JOIN guardians ON child=id WHERE parent=?',(uid,))]
         if role=='Admin':

@@ -1,4 +1,4 @@
-const brand='Sprout', tagline='Small jobs. Big opportunities.'
+const brand='BowTon Jobs', tagline='Small jobs. Big opportunities.'
 const main=document.querySelector('main'), modal=document.querySelector('dialog')
 const menus={
  Worker:'Home|Find Jobs|My Jobs|Messages|Earnings|Profile',

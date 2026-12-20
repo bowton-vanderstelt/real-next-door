@@ -64,7 +64,7 @@ def market(db,uid,d=None):
         return sum(n-fee(n) if k=='Released' else -n for k,n in q("SELECT kind,amount FROM events WHERE worker=? AND kind IN ('Released','Withdrawal')",(i,)))
     if d:
         op=d['op']
-        target=int(d.get('target',0))
+        target=int(d.get('target') or 0)
         if op=='verify':
             require(not me['area'])
             q('UPDATE members SET requested=1 WHERE id=?',(uid,))

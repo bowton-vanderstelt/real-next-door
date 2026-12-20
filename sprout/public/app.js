@@ -32,6 +32,21 @@ function show(action){
  <output></output>${button('Close')}`
  modal.showModal()
 }
+function scheduleGrid(items){
+ if(!items.length)return '<p>No confirmed dates yet.</p>'
+ const months=[...new Set(items.map(j=>j.date.slice(0,7)))]
+ return months.map(month=>{
+   const start=new Date(month+'-01T12:00')
+   const size=new Date(start.getFullYear(),start.getMonth()+1,0).getDate()
+   const cells=Array.from({length:size},(_,i)=>{
+     const date=month+'-'+String(i+1).padStart(2,'0')
+     const count=items.filter(j=>j.date.startsWith(date)).length
+     return count?'<mark aria-label="'+count+' scheduled">'+(i+1)+'</mark>':'<span>'+(i+1)+'</span>'
+   })
+   return '<article><h3>'+start.toLocaleDateString('en-US',{month:'long',year:'numeric'})+'</h3><div class="calendar">'+
+   [...'SMTWTFS'].map(d=>'<b>'+d+'</b>').join('')+'<span></span>'.repeat(start.getDay())+cells.join('')+'</div></article>'
+ }).join('')
+}
 let sort='Rating',notice='',busy=false
 const money=n=>'$'+(n/100).toFixed(2)
 const fee=n=>Math.floor((n+5)/10)
@@ -53,7 +68,7 @@ function job(j){
    controls='<h3>Matching helpers</h3>'+select('Sort by','sort',['Rating','Experience','Availability'],sort)+(candidates.map(p=>`<p>${p.avatar} ${p.name} · ${p.day} · ${p.rating||'New'} ★ · ${p.count} jobs ${act('invite','Request',p.id)}</p>`).join('')||'No matches. Check skills, availability, consent and simulation rules.')
  }
  if(s==='Posted'&&!h&&!admin)controls='Matches your profile. The homeowner sends the request.'
- if(s==='Requested')controls=w?a('accept','Accept')+a('decline','Decline'):'Waiting for worker'
+ if(s==='Requested')controls=w?a('accept','Accept')+a('decline','Decline'):'Waiting for worker · '
  if(s==='Guardian review')controls=g?a('allow','Allow conversation')+a('decline','Decline'):'Waiting for guardian'
  const talk=['Negotiating','Awaiting payment','Scheduled','Working','Confirm completion'].includes(s)
  if(j.chat.length||talk){
@@ -107,23 +122,26 @@ function dashboard(){
  const moderation='<h2>Open reports</h2>'+reports.map(([id,j])=>act('resolveReport','Close report #'+id+' · Job '+j,id)+list(jobs.filter(x=>x.id===j))).join('')
  const requests=jobs.filter(j=>['Guardian review','Negotiating','Requested','Awaiting payment'].includes(j.state))
  const agenda=jobs.filter(j=>j.state==='Scheduled').sort((a,b)=>a.date.localeCompare(b.date))
- const calendar='<h2>Upcoming schedule</h2>'+agenda.map(j=>'<article>'+j.date.replace('T',' · ')+' — '+j.skill+' #'+j.id+'</article>').join('')
+ const calendar='<h2>Upcoming schedule</h2>'+scheduleGrid(agenda)+agenda.map(j=>'<article>'+(Math.abs(new Date(j.date)-Date.now())<86400000?'Due within a day · ':'')+j.date.replace('T',' · ')+' — '+j.skill+' #'+j.id+'</article>').join('')
  const board='<h2>Job board</h2>'+list(jobs)
  const messages='<h2>Conversations</h2>'+list(jobs.filter(j=>j.votes))
  const disputes='<h2>Disputes</h2>'+list(jobs.filter(j=>j.state==='Disputed'))
  const stats=group('Maple Grove',['Accounts',people.length],['Active jobs',jobs.filter(j=>!['Paid','Refunded','Canceled'].includes(j.state)).length],['Completed',earned.length],['Volume',money(total('Released'))],['Commission',money(fees)],['Reports',reports.length])
  const alerts='<h2>Activity · '+events.filter(e=>e.unread).length+' new</h2>'+act('read','Mark read','','')+log(events.slice(0,8))
- const home=(admin?stats+disputes:worker?group('My progress',['Available',money(m.balance||0)],['Pending',money(pending)],['Completed',m.count],['Rating',m.rating||'New']):guardian?directory:categories)+alerts+calendar+board+(owner?directory+history:guardian?earnings:'')
+ const guide=jobs.find(j=>!['Paid','Canceled','Refunded'].includes(j.state))
+ const next=guide&&({'Requested':'Switch to Worker to accept, then Guardian to allow the conversation.','Guardian review':'Guardian can now allow the conversation.','Negotiating':'Worker, Homeowner and Guardian each approve the same terms.','Awaiting payment':'Homeowner simulates prepayment.','Scheduled':'Worker can simulate starting the task.','Working':'Worker marks the task finished.','Confirm completion':'Homeowner confirms and releases payment.','Disputed':'Admin assigns the award in Disputes.','Posted':'Homeowner can choose a matching helper.'})[guide.state]
+ const tip=next?'<article class="tip"><small>TRY THE DEMO · JOB #'+guide.id+'</small><p>'+next+'</p></article>':''
+ const home=tip+(admin?stats+disputes:worker?group('My progress',['Available',money(m.balance||0)],['Pending',money(pending)],['Completed',m.count],['Rating',m.rating||'New']):guardian?directory:categories)+alerts+calendar+board+(owner?directory+history:guardian?earnings:'')
  const views={Home:home,Dashboard:home,Profile:profile,'Find Jobs':list(jobs.filter(j=>j.state==='Posted')),'My Jobs':list(jobs.filter(j=>!worker||j.worker===m.id)),Messages:messages,Earnings:earnings,'Post a Job':posting(),'Find Workers':directory,Payments:history,'Linked Accounts':directory,Approvals:list(requests),Jobs:board,'Safety Settings':directory+profile,Users:users,Neighborhoods:'<h2>Maple Grove · Single demo area</h2>'+users,Transactions:history,Disputes:disputes,Moderation:moderation,Settings:settings}
  main.innerHTML=`<header>${logo}<div class="row">${button('Switch demo')}${button('Log out')}</div></header><div class="layout"><aside aria-label="Sections">${menu.map(k=>button(k,k,k===page?'active':'')).join('')}</aside><section class="panel"><div class="hero"><small>${role} · Fictional preview</small><h1>${page===menu[0]?'Hello, '+p.name+' '+p.avatar:page}</h1>${page===menu[0]?button(menu[1],menu[1],'green'):''}</div><p>Simulation only · No real jobs or money. Cancel before starting for a full refund. After starting, open a dispute for admin review.</p><output role="status">${notice}</output>${m.paused?'Account suspended':!m.area?m.requested?'Awaiting demo admin verification':act('verify','Request Maple Grove verification'):views[page]}</section></div>`
 }
 function posting(old={}){
  const options=Object.keys(user.rules).filter(k=>user.rules[k].enabled)
- if(!options.length)return 'All tasks paused'
+ if(!options.length)return '<form>All tasks paused</form>'
  const day=new Date()
  day.setDate(day.getDate()+7-day.getDay()+6)
  const date=[day.getFullYear(),String(day.getMonth()+1).padStart(2,'0'),String(day.getDate()).padStart(2,'0')].join('-')+'T10:00'
- return '<h2>Plan a fictional task</h2><p>Use Saturday for the default helpers. Profile skills and days must match.</p>'+form('post','Post demo job',select('Required skill','skill',options,old.skill)+select('Location','where',['Front garden','Back patio','Side yard'],old.where)+select('Minutes','minutes',['15','30','45','60'],String(old.minutes))+select('Equipment','tools',['Provided','Bring gloves'],old.tools)+terms(old.price/100||25,date))
+ return '<h2>Plan a fictional task</h2><p>Use Saturday and Watering for the default helpers. Profile skills and days must match.</p>'+form('post','Post demo job',select('Required skill','skill',options,old.skill)+select('Location','where',['Front garden','Back patio','Side yard'],old.where)+select('Minutes','minutes',['15','30','45','60'],String(old.minutes))+select('Equipment','tools',['Provided','Bring gloves'],old.tools)+terms(old.price/100||25,date))
 }
 async function request(path,data={}){
  if(busy)return
@@ -140,7 +158,7 @@ async function request(path,data={}){
  user?dashboard():landing()
  if(path==='save') main.querySelector('output').textContent='Saved'
  if(path!=='act'||data.op==='post')window.scrollTo(0,0)
- }catch(e){const out=document.querySelector('dialog[open] output')||main.querySelector('output');if(out)out.textContent=e.message;else alert(e.message)}finally{busy=false}
+ }catch(e){const out=document.querySelector('dialog[open] output')||main.querySelector('output');if(out){out.textContent=e.message;out.scrollIntoView({block:'center'})}else alert(e.message)}finally{busy=false}
 }
 document.onclick=e=>{
  const a=e.target.dataset.action

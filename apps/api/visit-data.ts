@@ -1,3 +1,4 @@
+import type { Rule } from "../../packages/domain/weather.ts";
 import { digest, type Actor } from "./authority.ts";
 import { candidates } from "./catalog.ts";
 import { catalog, type Skill } from "../../packages/domain/catalog.ts";
@@ -18,7 +19,7 @@ export type Plan = {
 	cadence: "weekly" | "alternating" | "monthly";
 	cap: number;
 	cents: number;
-	terms: { exceptions: string[] };
+	terms: { exceptions: string[]; weather?: Rule };
 	status: string;
 	require_action: boolean;
 };
@@ -103,4 +104,19 @@ export async function room(
  and (j.payment in ('CAPTURED','RELEASED') or exists(select from worker_reservations r where r.job=j.id and r.active))
  where g.child=${worker} group by g.daily_visits,g.weekly_hours`;
 	return !!(row?.free && row.count_ok && row.time_ok);
+}
+export async function safeArea(tx: Tx, area: string) {
+	return !(
+		await tx`select 1 from weather_safety where neighborhood=${area} and dangerous`
+	).length;
+}
+export async function episodeRoom(
+	tx: Tx,
+	worker: string,
+	episode: string | null,
+) {
+	if (!episode) return true;
+	const [r] =
+		await tx`select storm_capacity>(select count(*) from worker_reservations r join jobs j on j.id=r.job where r.worker=${worker} and r.episode=${episode} and (r.active or j.payment in ('CAPTURED','RELEASED'))) as available from guardian_policies where child=${worker}`;
+	return !!r?.available;
 }

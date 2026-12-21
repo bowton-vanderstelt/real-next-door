@@ -34,6 +34,8 @@ export async function migrate(tx: Tx) {
 		"0009_reservation_accounts.sql",
 		"0010_recurring.sql",
 		"0011_dispatch_safety.sql",
+		"0012_weather.sql",
+		"0013_weather_clock.sql",
 	]) {
 		if (!(await tx`select name from migrations where name=${file}`).length) {
 			await tx.unsafe(readFileSync(new URL(file, import.meta.url), "utf8"));
@@ -44,7 +46,7 @@ export async function migrate(tx: Tx) {
 export async function seed(tx: Tx, reset = false) {
 	if (reset) {
 		await localOnly(tx);
-		await tx`truncate spending_reservations,worker_reservations,dispatch_offers,subscription_dispatches,recurring_occurrences,subscription_revision_votes,subscription_revisions,service_subscriptions,financial_deadlines,reconciliation_records,webhook_receipts,mock_results,withdrawal_reservations,payment_attempts,notifications,notification_deliveries,notification_preferences,authority_cases,block_owners,thread_reads,text_decisions,text_queue,ledger_entries,ledger_transactions,dispute_settlements,disputes,moderation_actions,reports,job_reviews,job_messages,job_votes,job_terms,job_invitations,jobs,blocks,availability_exceptions,worker_availability_slots,service_offerings,worker_profiles,identity_receipts,sessions,neighborhood_memberships,verification_requests,guardian_codes,guardian_links,guardian_policies,user_roles,users,neighborhoods,feature_flags,outbox_events`;
+		await tx`truncate weather_safety,weather_evaluations,weather_episodes,weather_observations,weather_stations,spending_reservations,worker_reservations,dispatch_offers,subscription_dispatches,recurring_occurrences,subscription_revision_votes,subscription_revisions,service_subscriptions,financial_deadlines,reconciliation_records,webhook_receipts,mock_results,withdrawal_reservations,payment_attempts,notifications,notification_deliveries,notification_preferences,authority_cases,block_owners,thread_reads,text_decisions,text_queue,ledger_entries,ledger_transactions,dispute_settlements,disputes,moderation_actions,reports,job_reviews,job_messages,job_votes,job_terms,job_invitations,jobs,blocks,availability_exceptions,worker_availability_slots,service_offerings,worker_profiles,identity_receipts,sessions,neighborhood_memberships,verification_requests,guardian_codes,guardian_links,guardian_policies,user_roles,users,neighborhoods,feature_flags,outbox_events`;
 	}
 	await tx`insert into neighborhoods(id,boundary) values ('Solterra Demo',st_makeenvelope(0,0,1,1,4326)),('Maple Grove Demo',st_makeenvelope(1,0,2,1,4326)) on conflict do nothing`;
 	for (const role of fixtures) {

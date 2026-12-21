@@ -194,3 +194,58 @@ test("month end skips missing dates and alternating weeks cross seasons", () => 
 		instant("2026-12-27", 8),
 	);
 });
+
+import { aggregate, crosses, type Rule } from "../packages/domain/weather.ts";
+test("16–18: precise thresholds and complete single-station increments", () => {
+	const a = {
+		start: 0,
+		end: 1,
+		value: 1,
+		revision: 1,
+		type: "OBSERVED",
+		quality: "OK",
+		station: "a",
+	};
+	const b = { ...a, start: 1, end: 2, value: 2 };
+	const rule: Rule = {
+		metric: "snowfall",
+		operator: "GTE",
+		threshold: 3,
+		hours: 2,
+		cooldown: 0,
+	};
+	assert.equal(aggregate([a, a, a, a], "snowfall", 0, 1)?.value, 1);
+	assert.equal(aggregate([a], "snowfall", 0, 2), null);
+	for (const bad of [
+		{ station: "b" },
+		{ type: "MODELED" },
+		{ quality: "suspect" },
+	])
+		assert.equal(aggregate([a, { ...b, ...bad }], "rainfall", 0, 2), null);
+	assert.equal(
+		aggregate([a, b, { ...b, revision: 2, quality: "bad" }], "snowfall", 0, 2),
+		null,
+	);
+	assert.equal(
+		aggregate([a, b, { ...b, start: 0, value: 3 }], "rainfall", 0, 2)?.value,
+		3,
+	);
+	assert.equal(aggregate([a, b], "gust", 0, 2)?.value, 2);
+	assert.equal(aggregate([a, b], "minimumTemperature", 0, 2)?.value, 1);
+	assert.equal(aggregate([a, b], "snowDepth", 0, 2)?.value, 2);
+	assert.equal(crosses(2.996, rule), false);
+	assert.equal(crosses(3, rule), true);
+	assert.equal(crosses(3, { ...rule, operator: "GT" }), false);
+	assert.equal(
+		aggregate(
+			[
+				{ ...a, value: 0.1 },
+				{ ...b, value: 0.2 },
+			],
+			"snowfall",
+			0,
+			2,
+		)?.value,
+		0.3,
+	);
+});

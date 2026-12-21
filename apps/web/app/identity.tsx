@@ -200,6 +200,7 @@ export function Identity({
 						</p>
 						{me.recurring && (
 							<Recurring
+								demo={demo}
 								key={me.id + me.role}
 								data={me.recurring}
 								role={me.role}

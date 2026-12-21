@@ -1,4 +1,4 @@
-import { room } from "./visit-data.ts";
+import { safeArea, room } from "./visit-data.ts";
 import { enqueue, journal } from "./finance-data.ts";
 import type { JobCommand } from "../../packages/contracts/jobs.ts";
 import { State as S } from "../../packages/domain/index.ts";
@@ -179,7 +179,7 @@ export async function runJob(
 	} else {
 		check(j.worker && contact && (owner || worker || approver));
 		const [visit] =
-			await tx`select t.snapshot->'subscription' as ref from worker_reservations r join job_terms t on t.job=r.job and t.revision=1 where r.job=${j.id}`;
+			await tx`select t.snapshot->'weather' as weather,t.snapshot->'subscription' as ref from worker_reservations r join job_terms t on t.job=r.job and t.revision=1 where r.job=${j.id}`;
 		const start = action === "start" || action === "simulateStart";
 		if (visit && (start || b.action === "offer"))
 			check(j.payment === "CAPTURED", "PAYMENT_NOT_FUNDED", 409);
@@ -235,7 +235,11 @@ export async function runJob(
 					end: j.hour + 1,
 					zone: "America/Denver",
 					minutes: 60,
-					mode: visit ? "RECURRING_SCHEDULE" : "ONE_OFF",
+					mode: visit?.weather
+						? "WEATHER_TRIGGERED"
+						: visit
+							? "RECURRING_SCHEDULE"
+							: "ONE_OFF",
 					currency: "USD",
 					pricing: "flat",
 					commissionBps: 1000,
@@ -244,7 +248,7 @@ export async function runJob(
 					roles: ["WORKER", "HOMEOWNER", "GUARDIAN"],
 					selfDealing: false,
 					subscription: visit?.ref ?? null,
-					weather: null,
+					weather: visit?.weather ?? null,
 				};
 				await tx`insert into job_terms values(${id},${j.revision},${j.owner_id},${j.worker},${g.guardian},${j.cents},${JSON.stringify(snapshot)}::text::jsonb)`;
 			} else check(j.state === S.Negotiating && j.revision > 0);
@@ -292,7 +296,11 @@ export async function runJob(
 				await save(tx, j, next(j, action));
 			} else {
 				check(start && worker && j.payment === "CAPTURED");
-				check(simulation.safe(), "UNSAFE_WEATHER", 409);
+				check(
+					simulation.safe() && (await safeArea(tx, j.neighborhood)),
+					"UNSAFE_WEATHER",
+					409,
+				);
 				const simulated = action === "simulateStart";
 				if (simulated) {
 					check(demo, "FEATURE_LOCKED_BY_DEPLOYMENT");

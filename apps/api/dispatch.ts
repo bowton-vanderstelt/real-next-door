@@ -10,6 +10,8 @@ import { catalog } from "../../packages/domain/catalog.ts";
 import { check, type Tx } from "./job-data.ts";
 import {
 	eligibleFor,
+	safeArea,
+	episodeRoom,
 	guardian,
 	notify,
 	plans,
@@ -63,6 +65,7 @@ async function route(
 	tx: Tx,
 	p: Plan,
 	occurrence: string,
+	episode: string | null,
 	day: string,
 	time: Timing,
 ) {
@@ -126,7 +129,8 @@ async function route(
 						? "Broadcast off"
 						: (round < 3 || o.guardian) && o.guardian !== g.guardian
 							? "Approval changed"
-							: !(await room(tx, o.worker, day, p.hour))
+							: !(await episodeRoom(tx, o.worker, episode)) ||
+									!(await room(tx, o.worker, day, p.hour))
 								? "Capacity conflict"
 								: null;
 			if (reason || !window || !g) {
@@ -146,11 +150,20 @@ async function route(
 			if (o.status === "WAITING") {
 				const deadline = actionableDeadline(now, g, start, true);
 				await tx`update dispatch_offers set status='DELIVERED',eligible_to_notify_at=${now.toISOString()},offered_at=${now.toISOString()},response_deadline_at=${deadline.toISOString()} where id=${o.id}`;
-				await notify(tx, o.worker, "Recurring visit offered", o.worker);
+				await notify(
+					tx,
+					o.worker,
+					episode ? "Weather visit offered" : "Recurring visit offered",
+					o.worker,
+				);
 				await notify(
 					tx,
 					g.guardian,
-					o.guardian ? "Recurring visit offered" : "Fresh approval requested",
+					o.guardian
+						? episode
+							? "Weather visit offered"
+							: "Recurring visit offered"
+						: "Fresh approval requested",
 					o.worker,
 				);
 			}
@@ -164,8 +177,10 @@ async function route(
 export async function schedulePlan(tx: Tx, p: Plan, time: Timing) {
 	if (p.status !== "ACTIVE") return;
 	const rows =
-		await tx`select id,original_local::date::text as day from recurring_occurrences where subscription=${p.id} and revision=${p.revision} and status in ('PLANNED','DISPATCHED') and earliest_start_at<=${new Date(+time.now + 28 * 24 * hourMs).toISOString()} order by original_local for update`;
-	for (const r of rows) await route(tx, p, r.id, r.day, time);
+		await tx`select id,episode,original_local::date::text as day from recurring_occurrences where subscription=${p.id} and revision=${p.revision} and status in ('PLANNED','DISPATCHED') and earliest_start_at<=${new Date(+time.now + 28 * 24 * hourMs).toISOString()} order by original_local for update`;
+	const safe = time.safe && (await safeArea(tx, p.neighborhood));
+	for (const r of rows)
+		await route(tx, p, r.id, r.episode, r.day, { ...time, safe });
 }
 export async function runSchedule(db: postgres.Sql, now: Date, safe = true) {
 	await db.begin(async (tx) => {
@@ -182,7 +197,7 @@ export async function respond(
 	time: Timing,
 ) {
 	const [o] =
-		await tx`select f.*,d.occurrence,d.status as phase,v.subscription,v.original_local::date::text as day from dispatch_offers f join subscription_dispatches d on d.id=f.dispatch join recurring_occurrences v on v.id=d.occurrence where f.id=${offer} for update of f,d,v`;
+		await tx`select f.*,d.occurrence,v.episode,v.measurement,d.status as phase,v.subscription,v.original_local::date::text as day from dispatch_offers f join subscription_dispatches d on d.id=f.dispatch join recurring_occurrences v on v.id=d.occurrence where f.id=${offer} for update of f,d,v`;
 	check(o);
 	const g = await guardian(tx, o.worker);
 	const adult =
@@ -215,7 +230,7 @@ export async function respond(
 		await schedulePlan(tx, p, time);
 		return;
 	}
-	check(safe, "UNSAFE_WEATHER", 409);
+	check(safe && (await safeArea(tx, p.neighborhood)), "UNSAFE_WEATHER", 409);
 	check(
 		g &&
 			g.guardian !== p.owner_id &&
@@ -248,7 +263,8 @@ export async function respond(
 		409,
 	);
 	check(
-		await room(tx, o.worker, o.day, p.hour),
+		(await episodeRoom(tx, o.worker, o.episode)) &&
+			(await room(tx, o.worker, o.day, p.hour)),
 		"WORKER_CAPACITY_EXCEEDED",
 		409,
 	);
@@ -272,7 +288,7 @@ export async function respond(
 		end: p.hour + 1,
 		zone: "America/Denver",
 		minutes: 60,
-		mode: "RECURRING_SCHEDULE",
+		mode: o.episode ? "WEATHER_TRIGGERED" : "RECURRING_SCHEDULE",
 		currency: "USD",
 		pricing: "flat",
 		commissionBps: 1000,
@@ -286,11 +302,11 @@ export async function respond(
 			occurrence: o.occurrence,
 			offer,
 		},
-		weather: null,
+		weather: o.measurement,
 	};
 	await tx`insert into job_terms values(${id},1,${p.owner_id},${o.worker},${g.guardian},${p.cents},${JSON.stringify(snapshot)}::text::jsonb)`;
 	await tx`insert into job_votes values(${id},1,'HOMEOWNER',${p.owner_id}),(${id},1,'WORKER',${o.worker}),(${id},1,'GUARDIAN',${o.guardian})`;
-	await tx`insert into worker_reservations(job,worker,offer,starts_at,ends_at) values(${id},${o.worker},${offer},${start.toISOString()},${end.toISOString()})`;
+	await tx`insert into worker_reservations(episode,job,worker,offer,starts_at,ends_at) values(${o.episode},${id},${o.worker},${offer},${start.toISOString()},${end.toISOString()})`;
 	await tx`insert into spending_reservations(job,subscription,service_month,cents) values(${id},${p.id},${month},${p.cents})`;
 	await tx`update recurring_occurrences set status='PENDING_FUNDING',job=${id} where id=${o.occurrence}`;
 	await tx`update subscription_dispatches set status='PENDING_FUNDING',payment_action_required=${p.require_action} where id=${o.dispatch}`;

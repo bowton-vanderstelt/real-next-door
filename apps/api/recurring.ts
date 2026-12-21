@@ -1,3 +1,4 @@
+import { evaluate, replay } from "./weather.ts";
 import type { Recurring } from "../../packages/contracts/recurring.ts";
 import { addDays, local } from "../../packages/domain/recurrence.ts";
 import { localOnly } from "../../packages/db/index.ts";
@@ -49,6 +50,13 @@ export async function change(
 	demo = false,
 ) {
 	check(await active(tx, a.id, a.neighborhood));
+	if (b.action === "storm") {
+		check(demo && a.role === "ADMIN", "FEATURE_LOCKED_BY_DEPLOYMENT");
+		await localOnly(tx).catch(() =>
+			check(false, "FEATURE_LOCKED_BY_DEPLOYMENT"),
+		);
+		return replay(tx, a.neighborhood, b.metric, b.scenario, time);
+	}
 	if (b.action === "backupFixture") return fixture(tx, a, demo);
 	if ("offer" in b) return respond(tx, a, b.offer, b.action, time);
 	const owner = a.role === "HOMEOWNER" && a.adult_verified;
@@ -119,6 +127,10 @@ export async function change(
 		"TERMS_REVISION_STALE",
 		409,
 	);
+	if (b.action === "trigger") {
+		check(owner && a.id === p.owner_id);
+		return evaluate(tx, p, time, b.confirmed);
+	}
 	const team = [p.primary_worker, ...(p.backup ? [p.backup] : [])];
 	if (b.action === "approve") {
 		check(p.status === "REVIEW");
@@ -147,7 +159,7 @@ export async function change(
 			const adult = await guardian(tx, w);
 			if (!adult || !(await standing(tx, p, w, adult.guardian))) return;
 		}
-		await planCalendar(tx, p);
+		if (!p.terms.weather) await planCalendar(tx, p);
 		p.status = "ACTIVE";
 	} else {
 		const intervening =
@@ -172,6 +184,14 @@ export async function change(
 	}
 	await tx`update service_subscriptions set status=${p.status} where id=${p.id}`;
 	await notify(tx, p.owner_id, "Subscription updated");
+	if (
+		b.action === "resume" &&
+		p.terms.weather &&
+		(
+			await tx`select from weather_episodes where neighborhood=${p.neighborhood} and metric=${p.terms.weather.metric} and ended_at is null`
+		).length
+	)
+		await evaluate(tx, p, time);
 	await schedulePlan(tx, p, time);
 }
 
@@ -217,7 +237,12 @@ export async function recurringView(tx: Tx, a: Actor) {
 			const occurrences =
 				await tx`select v.id,original_local::date::text as day,v.status,v.reason,case when ${owner}::boolean and d.payment_action_required then 'PAYMENT_ACTION_REQUIRED' end as recovery,
  case when ${owner}::boolean and d.payment_action_required then v.job end as job from recurring_occurrences v left join subscription_dispatches d on d.occurrence=v.id and d.status='PENDING_FUNDING' where v.subscription=${p.id} and v.status<>'SUPERSEDED' order by original_local`;
+			const [latest] = p.terms.weather
+				? await tx`select outcome,evidence from weather_evaluations where subscription=${p.id} and revision=${p.revision} order by id desc limit 1`
+				: [];
 			list.push({
+				weather: p.terms.weather,
+				latest,
 				id: p.id,
 				team,
 				status: p.status,
@@ -239,7 +264,7 @@ export async function recurringView(tx: Tx, a: Actor) {
 		if (p.status !== "ACTIVE" || !["WORKER", "GUARDIAN"].includes(a.role))
 			continue;
 		const rows =
-			await tx`select f.*,v.original_local::date::text as day from dispatch_offers f join subscription_dispatches d on d.id=f.dispatch join recurring_occurrences v on v.id=d.occurrence where v.subscription=${p.id} and d.status='OFFERING' and f.status='DELIVERED' and (f.worker=${a.id} or exists(select from guardian_links l where l.child=f.worker and l.guardian=${a.id})) order by v.original_local`;
+			await tx`select f.*,v.measurement,v.original_local::date::text as day from dispatch_offers f join subscription_dispatches d on d.id=f.dispatch join recurring_occurrences v on v.id=d.occurrence where v.subscription=${p.id} and d.status='OFFERING' and f.status='DELIVERED' and (f.worker=${a.id} or exists(select from guardian_links l where l.child=f.worker and l.guardian=${a.id})) order by v.original_local`;
 		for (const r of rows) {
 			const g = await guardian(tx, r.worker);
 			if (
@@ -252,6 +277,7 @@ export async function recurringView(tx: Tx, a: Actor) {
 			const [candidate] =
 				await tx`select alias from users where id=${r.worker}`;
 			offers.push({
+				weather: r.measurement,
 				alias: candidate.alias,
 				id: r.id,
 				day: r.day,
@@ -268,6 +294,10 @@ export async function recurringView(tx: Tx, a: Actor) {
 		}
 	}
 	return {
+		history:
+			a.role === "ADMIN"
+				? await tx`select v.id,v.outcome,v.evidence from weather_evaluations v join weather_episodes e on e.id=v.episode where e.neighborhood=${a.neighborhood} order by v.id desc limit 10`
+				: [],
 		list,
 		offers,
 		choices: choices.map((w) => ({ alias: w.alias, candidate: token(w.id) })),

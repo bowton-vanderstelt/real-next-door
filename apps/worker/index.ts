@@ -1,4 +1,4 @@
-import { runSchedule } from "../api/dispatch.ts";
+import { runSchedule, timing } from "../api/dispatch.ts";
 import { reconcile } from "../api/reconciliation.ts";
 import { deliver } from "../../packages/db/alerts.ts";
 import { runDeadlines } from "../api/deadlines.ts";
@@ -16,7 +16,12 @@ for (;;) {
 		await reconcile(sql);
 		const ids = await drain(sql, new Date());
 		if (ids.length) console.log("Delivered", ids);
-		await deliver(sql, new Date());
+		const now = new Date();
+		const visitTime =
+			process.env.VISIT_TEST_DAYTIME === "true"
+				? await sql.begin(async (tx) => (await timing(tx, now, true)).now)
+				: now;
+		await deliver(sql, now, visitTime);
 	} catch (error) {
 		console.error(
 			"Worker cycle failed. Retrying.",

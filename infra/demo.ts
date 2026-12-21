@@ -1,3 +1,5 @@
+import { replay } from "../apps/api/weather.ts";
+import { lock } from "../apps/api/payments.ts";
 import postgres from "postgres";
 import { config, requireDemo } from "../packages/contracts/index.ts";
 import { localOnly, migrate, seed } from "../packages/db/index.ts";
@@ -12,7 +14,16 @@ if (action !== "preflight") {
 			if (action === "setup") await migrate(tx);
 			if (action === "setup" || action === "reset")
 				await seed(tx, action === "reset");
-			else console.log(action, "is a Sprint 0 stub");
+			else if (action === "storm") {
+				await lock(tx);
+				await replay(tx, "Solterra Demo", "snowfall", "exact", {
+					now: new Date(),
+					safe: true,
+				});
+				console.log(
+					"Replayed 12 hourly station observations for approved snowfall rules.",
+				);
+			} else console.log(action, "is a Sprint 0 stub");
 		});
 	} finally {
 		await sql.end();

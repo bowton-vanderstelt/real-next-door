@@ -46,10 +46,16 @@ export function useLive<T>(url: string, revision = 0) {
 		load();
 		const t = setInterval(load, 5000);
 		window.addEventListener("focus", load);
+		function invalidate() {
+			set(undefined);
+			void load();
+		}
+		window.addEventListener("authority-change", invalidate);
 		return () => {
 			current++;
 			clearInterval(t);
 			window.removeEventListener("focus", load);
+			window.removeEventListener("authority-change", invalidate);
 		};
 	}, [url, revision]);
 	return state?.key === url ? state.data : undefined;

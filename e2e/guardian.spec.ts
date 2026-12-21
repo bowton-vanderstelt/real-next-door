@@ -1,10 +1,13 @@
-import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+
 test("guardian links child, grants and revokes visibility across sessions", async ({
 	browser,
 	page,
 }) => {
-	const owner = await browser.newPage();
+	const owner = await browser.newPage({
+		viewport: test.info().project.use.viewport,
+	});
 	await owner.goto("http://localhost:3000/");
 	await owner.getByRole("button", { name: "Homeowner", exact: true }).click();
 	await expect(owner.getByText("No workers visible")).toBeVisible();
@@ -43,7 +46,7 @@ test("homeowner sees only eligible workers for the previewed service and hour", 
 	page,
 }) => {
 	const context = await browser.newContext({
-		viewport: { width: 375, height: 820 },
+		viewport: test.info().project.use.viewport,
 	});
 	const owner = await context.newPage();
 	test.setTimeout(60000);

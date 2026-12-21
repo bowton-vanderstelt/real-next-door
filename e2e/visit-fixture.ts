@@ -1,5 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { type Browser, expect, type Page } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
 export async function visitFixture(browser: Browser) {
 	const origin = "http://localhost:3000";
 	async function post(p: Page, path: string, data: object) {
@@ -22,7 +22,9 @@ export async function visitFixture(browser: Browser) {
 		return res.json();
 	}
 	async function login(role: string) {
-		const p = await (await browser.newContext()).newPage();
+		const p = await (
+			await browser.newContext({ viewport: test.info().project.use.viewport })
+		).newPage();
 		if (role === "BACKUP")
 			await post(p, "login", {
 				user: "demo-BACKUP",

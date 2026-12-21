@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Identity } from "./identity";
 export const dynamic = "force-dynamic";
 export default async function Page() {
@@ -15,10 +14,6 @@ export default async function Page() {
 				<strong>BowTon Jobs</strong>
 				<span>Simulation</span>
 			</header>
-			<nav>
-				<Link href="/community">Neighborhood</Link> ·{" "}
-				<Link href="/weather">Weather alerts</Link>
-			</nav>
 			<Identity
 				apiPort={Number(process.env.API_PORT || 4000)}
 				demo={["development", "test", "demo"].includes(

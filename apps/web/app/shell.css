@@ -1,0 +1,123 @@
+.shell {
+	max-width: 92rem;
+	margin: auto;
+	padding: 2vw;
+	display: grid;
+	grid-template-columns: 12rem minmax(0, 1fr) minmax(16rem, 22rem);
+	gap: 2vw;
+	align-items: start;
+}
+.shell main {
+	padding: 0;
+	width: 100%;
+	max-width: 54rem;
+}
+.shell aside {
+	padding: 1rem;
+	background: #e1f1ea;
+	border-radius: 1.25rem;
+}
+.shell aside section {
+	padding: 0.25rem;
+	margin: 0;
+	border: 0;
+	background: transparent;
+}
+.shell nav {
+	display: flex;
+	flex-direction: column;
+	gap: 0.45rem;
+	position: sticky;
+	top: 2rem;
+	background: #123932;
+	border-radius: 1rem;
+	padding: 0.5rem;
+}
+.shell main a {
+	display: inline-flex;
+	align-items: center;
+}
+.shell nav a {
+	display: flex;
+	align-items: center;
+	color: white;
+	text-decoration: none;
+	padding: 0.3rem 0.75rem;
+	font-weight: 600;
+	border-radius: 0.65rem;
+}
+.shell nav a[aria-current],
+.shell nav a:hover {
+	background: #d3efcf;
+	color: #123932;
+}
+.shell nav a:focus-visible {
+	outline: 3px solid #ffd080;
+	outline-offset: 1px;
+}
+.shell :is(a, button, summary, input, select, textarea) {
+	min-width: 44px;
+	min-height: 44px;
+	box-sizing: border-box;
+	scroll-margin-block: 6rem;
+}
+.shell summary {
+	padding-block: 0.65rem;
+}
+.shell :is(input[type="checkbox"], input[type="radio"]) {
+	vertical-align: middle;
+	accent-color: #123932;
+}
+.shell :is(main, aside, section, article, fieldset, form, details, div, label) {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	box-sizing: border-box;
+}
+.shell button {
+	white-space: normal;
+	max-width: 100%;
+}
+.shell .skip {
+	position: fixed;
+	top: -8rem;
+	left: 1rem;
+	z-index: 20;
+	background: white;
+	padding: 1rem;
+}
+.shell .skip:focus {
+	top: 1rem;
+}
+@media (max-width: 960px) {
+	.shell {
+		display: block;
+		padding: 1rem 1rem calc(6rem + env(safe-area-inset-bottom));
+	}
+	.shell aside {
+		max-width: 54rem;
+		margin: 2rem auto;
+	}
+	.shell nav {
+		position: fixed;
+		inset: auto 0 0;
+		z-index: 10;
+		flex-direction: row;
+		justify-content: space-evenly;
+		font-size: 0.92rem;
+		border-radius: 1rem 1rem 0 0;
+		padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+	}
+	.shell nav a {
+		padding-inline: 0.35rem;
+		justify-content: center;
+	}
+	html {
+		scroll-padding-bottom: 6rem;
+	}
+	.shell section {
+		padding: 1rem;
+	}
+	.shell article {
+		padding: 0.65rem;
+	}
+}

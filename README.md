@@ -92,3 +92,7 @@ Use separate demo browser sessions for Admin, Worker, Guardian and Homeowner. Li
 The default sinks use private database storage and need no external credentials or network services. For optional loopback mirrors run
 `docker compose -f infra/docker-compose.yml --profile local up -d mailpit minio`
 and start with `LOCAL_MAILPIT=true LOCAL_MINIO=true pnpm dev` in development or demo. Inspect Mailpit on port 8025. Push endpoints are fictional UUIDs. SMS uses only local capture. Media remains behind authenticated access even after review. No production services are connected.
+
+## Sprint 9 release candidate
+
+See [the simulation runbook](docs/release.md) for image builds, locked settings, the secret checklist, accessibility coverage and feature removal. No live deployment is authorized.

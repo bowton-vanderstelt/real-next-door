@@ -106,6 +106,11 @@ export function Identity({
 				body: JSON.stringify(data),
 			});
 			const body = await res.json();
+			if (
+				res.ok &&
+				["demo", "login", "logout", "role", "command", "safety"].includes(path)
+			)
+				window.dispatchEvent(new Event("authority-change"));
 			if (!res.ok)
 				setNotice(
 					body.error === "INVALID_CODE"

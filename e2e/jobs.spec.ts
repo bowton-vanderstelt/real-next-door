@@ -1,5 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
 
 test("one-off completion, cancellation and partial settlement across four sessions", async ({
 	browser,
@@ -7,7 +7,9 @@ test("one-off completion, cancellation and partial settlement across four sessio
 	test.setTimeout(210000);
 	const origin = "http://localhost:3000";
 	async function signIn(role: string) {
-		const context = await browser.newContext();
+		const context = await browser.newContext({
+			viewport: test.info().project.use.viewport,
+		});
 		const page = await context.newPage();
 		const result = await context.request.post(`${origin}/api/login`, {
 			headers: { origin },
@@ -128,7 +130,9 @@ test("guardian revocation disconnects live chat before polling and preserves saf
 	const origin = "http://localhost:3000";
 	const pages: Page[] = [];
 	for (const role of ["WORKER", "GUARDIAN", "HOMEOWNER", "ADMIN"]) {
-		const p = await (await browser.newContext()).newPage();
+		const p = await (
+			await browser.newContext({ viewport: test.info().project.use.viewport })
+		).newPage();
 		const r = await p.request.post(`${origin}/api/login`, {
 			headers: { origin },
 			data: {

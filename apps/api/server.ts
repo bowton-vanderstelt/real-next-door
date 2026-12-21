@@ -1,3 +1,5 @@
+import { realtime } from "./realtime.ts";
+import { safety, intervene, hub } from "./safety.ts";
 import { jobCommand } from "../../packages/contracts/jobs.ts";
 import { runJob } from "./job-command.ts";
 import { protectJobs } from "./job-data.ts";
@@ -64,6 +66,7 @@ export async function buildApi(
 							: "INVALID_REQUEST",
 		});
 	});
+	realtime(api, sql, origin, prod);
 	api.get("/health", () => health.parse({ status: "ok", simulation: true }));
 	async function issue(
 		req: FastifyRequest,
@@ -139,7 +142,9 @@ export async function buildApi(
 				await tx`select neighborhood,status from neighborhood_memberships where user_id=${a.id}`;
 			const children =
 				enabled && a.role === "GUARDIAN" && a.adult_verified
-					? await tx`select p.*,l.designated,u.alias,array(select guardian from guardian_links where child=p.child and guardian<>l.guardian) as others from guardian_links l join guardian_policies p using(child) join users u on u.id=l.child where l.guardian=${a.id}`
+					? await tx`select p.*,l.designated,u.alias,
+ array(select skill from service_offerings where worker=p.child) as offerings,
+ (select json_agg(json_build_object('action',action,'at',recorded_at,'actor',actor,'consent',snapshot->'consent') order by recorded_at desc) from guardian_consent_history where child=p.child) as history,array(select guardian from guardian_links where child=p.child and guardian<>l.guardian) as others from guardian_links l join guardian_policies p using(child) join users u on u.id=l.child where l.guardian=${a.id}`
 					: [];
 			const listing =
 				enabled && (a.role === "HOMEOWNER" || a.role === "WORKER")
@@ -156,6 +161,7 @@ export async function buildApi(
 					: [];
 			return {
 				id: a.id,
+				hub: enabled ? await hub(tx, a) : null,
 				work: enabled ? await dashboard(tx, a) : null,
 				role: a.role,
 				enabled,
@@ -210,6 +216,29 @@ export async function buildApi(
 				return runJob(tx, a, b, key, !prod, simulation);
 			});
 		},
+	);
+	api.post(
+		"/api/safety",
+		{ config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
+		async (req) => {
+			const b = safety.parse(req.body);
+			const key = z.uuid().parse(req.headers["idempotency-key"]);
+			return authenticated(req, async (tx, a) => {
+				const [receipt] =
+					await tx`insert into identity_receipts(actor,request_id) values(${a.id},${key}) on conflict do nothing returning request_id`;
+				if (!receipt) throw new Denied("DUPLICATE_COMMAND", 409);
+				return intervene(tx, a, b, key);
+			});
+		},
+	);
+	api.get("/api/jobs/:id", async (req) =>
+		authenticated(req, async (tx, a) => {
+			const { id } = z.object({ id: z.uuid() }).parse(req.params);
+			if (!(await active(tx, a.id, a.neighborhood))) throw new Denied();
+			const card = (await dashboard(tx, a)).cards.find((c) => c.id === id);
+			if (!card) throw new Denied("NOT_FOUND", 404);
+			return card;
+		}),
 	);
 	return api;
 }

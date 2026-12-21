@@ -26,6 +26,8 @@
 		"drizzle-orm": "~0.45.4",
 		"fastify": "^5.12.10",
 		"postgres": "^4.3.0",
+		"socket.io": "^4.8.4",
+		"socket.io-client": "^4.8.4",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {

@@ -1,7 +1,10 @@
 "use client";
 import { catalog, type Skill } from "../../../packages/domain/catalog";
-import { replies } from "../../../packages/contracts/jobs";
+import { replies, concerns } from "../../../packages/contracts/jobs";
 type Card = {
+	child: string | null;
+	frozen: boolean;
+	pendingText: { id: string; role: string; body: string }[];
 	id: string;
 	version: number;
 	revision: number;
@@ -24,7 +27,7 @@ type Card = {
 	choices: { candidate: string; alias: string }[];
 	votes: string[];
 	reports: { id: string; reason: string }[];
-	messages: { seq: string; role: string; preset: string }[];
+	messages: { seq: string; readers: number; role: string; preset: string }[];
 	reviews: { role: string; stars: number; preset: string }[];
 	earned: number;
 	refund: number;
@@ -41,10 +44,14 @@ function money(cents: number) {
 }
 export function Jobs({
 	work,
+	safety,
+	text,
 	send,
 	demo,
 }: {
 	work: Work;
+	safety: Send;
+	text: boolean;
 	send: Send;
 	demo: boolean;
 }) {
@@ -70,12 +77,31 @@ export function Jobs({
 			))}
 			{work.cards.length > 0 && <h3>One-off jobs</h3>}
 			{work.cards.map((c) => (
-				<Job key={c.id} c={c} demo={demo} send={send} />
+				<Job
+					safety={safety}
+					text={text}
+					key={c.id}
+					c={c}
+					demo={demo}
+					send={send}
+				/>
 			))}
 		</div>
 	);
 }
-function Job({ c, send, demo }: { c: Card; send: Send; demo: boolean }) {
+function Job({
+	c,
+	send,
+	demo,
+	safety,
+	text,
+}: {
+	safety: Send;
+	text: boolean;
+	c: Card;
+	send: Send;
+	demo: boolean;
+}) {
 	const dispatch = (action: string, data: object = {}) =>
 		send({
 			action,
@@ -105,6 +131,16 @@ function Job({ c, send, demo }: { c: Card; send: Send; demo: boolean }) {
 			<p>
 				<b>{c.state}</b> · {c.payment}
 			</p>
+			{c.child && <p>Child · {c.child}</p>}
+			{c.frozen && funded && (
+				<p>
+					On hold. Cancel for a full refund or wait for the scheduled start
+					refund.
+				</p>
+			)}
+			{c.assigned && c.contact && (
+				<p>Authorized guardians can read and join this conversation.</p>
+			)}
 			{c.revision > 0 && (
 				<p>
 					Offer {c.revision} · Approved by {c.votes.join(", ")}
@@ -126,6 +162,29 @@ function Job({ c, send, demo }: { c: Card; send: Send; demo: boolean }) {
 						Invite {w.alias}
 					</button>
 				))}
+				{c.owner &&
+					!c.contact &&
+					c.assigned &&
+					inState("Refunded", "Canceled") && (
+						<button
+							type="button"
+							onClick={() =>
+								send({
+									action: "post",
+									cents: c.cents,
+									draft: {
+										skill: c.skill,
+										equipment: catalog[c.skill].equipment,
+										indoor: false,
+										date: c.date,
+										hour: c.hour,
+									},
+								})
+							}
+						>
+							Repost for another worker
+						</button>
+					)}
 				{c.invited && (
 					<>
 						{button("Accept invitation", "accept")}
@@ -222,11 +281,51 @@ function Job({ c, send, demo }: { c: Card; send: Send; demo: boolean }) {
 						</button>
 					</form>
 				)}
+			{c.pendingText.map((q) => (
+				<article key={q.id}>
+					<h4>Review message · {q.role}</h4>
+					<p>{q.body}</p>
+					<p>
+						Check the thread for personal details, off-platform contact,
+						pressure and changes to terms.
+					</p>
+					{[true, false].map((approve) => (
+						<button
+							type="button"
+							key={String(approve)}
+							onClick={() =>
+								safety({
+									action: "reviewText",
+									job: c.id,
+									submission: q.id,
+									approve,
+								})
+							}
+						>
+							{approve ? "Approve message" : "Reject message"}
+						</button>
+					))}
+				</article>
+			))}
 			{c.messages.map((m) => (
 				<p key={m.seq}>
-					<b>{m.role}</b> · {m.preset}
+					<b>{m.role}</b> · {m.preset} · Read by {m.readers}
 				</p>
 			))}
+			{party && c.contact && c.messages.length > 0 && (
+				<button
+					type="button"
+					onClick={() =>
+						safety({
+							action: "receipt",
+							job: c.id,
+							seq: c.messages.at(-1)?.seq,
+						})
+					}
+				>
+					Mark conversation read
+				</button>
+			)}
 			{!c.threadHidden &&
 				party &&
 				c.contact &&
@@ -239,6 +338,25 @@ function Job({ c, send, demo }: { c: Card; send: Send; demo: boolean }) {
 				) && (
 					<details>
 						<summary>Preset replies</summary>
+						{text && (
+							<form
+								onSubmit={(e) => {
+									e.preventDefault();
+									safety({
+										action: "submit",
+										job: c.id,
+										body: new FormData(e.currentTarget).get("body"),
+									});
+									e.currentTarget.reset();
+								}}
+							>
+								<label>
+									Message for admin review · fictional details only
+									<input required name="body" maxLength={240} />
+								</label>
+								<button type="submit">Submit for review</button>
+							</form>
+						)}
 						<div className="row">
 							{replies.map((preset) => (
 								<button
@@ -255,7 +373,24 @@ function Job({ c, send, demo }: { c: Card; send: Send; demo: boolean }) {
 			{party && c.assigned && (
 				<details>
 					<summary>Safety controls</summary>
-					{button("Report concern", "report")}
+					<form
+						onSubmit={(e) => {
+							e.preventDefault();
+							dispatch("report", {
+								reason: new FormData(e.currentTarget).get("reason"),
+							});
+						}}
+					>
+						<label>
+							Concern
+							<select name="reason">
+								{concerns.map((c) => (
+									<option key={c}>{c}</option>
+								))}
+							</select>
+						</label>
+						<button type="submit">Report concern</button>
+					</form>
 					{button("Block contact", "block")}
 				</details>
 			)}

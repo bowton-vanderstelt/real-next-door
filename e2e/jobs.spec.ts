@@ -100,3 +100,111 @@ test("one-off completion, cancellation and partial settlement across four sessio
 	);
 	for (const p of [owner, worker, guardian, admin]) await p.context().close();
 });
+
+test("guardian revocation disconnects live chat before polling and preserves safety access", async ({
+	browser,
+}) => {
+	test.setTimeout(90000);
+	const origin = "http://localhost:3000";
+	const pages: Page[] = [];
+	for (const role of ["WORKER", "GUARDIAN", "HOMEOWNER", "ADMIN"]) {
+		const p = await (await browser.newContext()).newPage();
+		const r = await p.request.post(`${origin}/api/login`, {
+			headers: { origin },
+			data: {
+				role,
+				user: `demo-${role}`,
+				password: `fictional-${role.toLowerCase()}`,
+			},
+		});
+		expect(r.ok()).toBeTruthy();
+		pages.push(p);
+	}
+	const [worker, guardian, owner, admin] = pages;
+	async function post(p: Page, path: string, data: object) {
+		const r = await p.request.post(`${origin}/api/${path}`, {
+			headers: { origin, "Idempotency-Key": crypto.randomUUID() },
+			data,
+		});
+		expect(r.ok(), await r.text()).toBeTruthy();
+		return r.json();
+	}
+	const me = async (p: Page) =>
+		(await p.request.get(`${origin}/api/me`)).json();
+	const child = "demo-WORKER";
+	if (!(await me(guardian)).children.length) {
+		const { code } = await post(worker, "command", { action: "code" });
+		await post(guardian, "command", {
+			action: "link",
+			child,
+			code,
+			confirmed: true,
+		});
+	}
+	const policy = (await me(guardian)).children[0];
+	if (!policy.consent)
+		await post(guardian, "command", {
+			action: "consent",
+			grant: true,
+			child,
+			version: policy.version,
+		});
+	const date = (await me(owner)).listing.saturday;
+	const { id } = await post(owner, "jobs", {
+		action: "post",
+		cents: 5000,
+		draft: {
+			skill: "leaves",
+			date,
+			hour: 10,
+			equipment: "Hand rake",
+			indoor: false,
+		},
+	});
+	async function job(p: Page, action: string, extra: object = {}) {
+		const { version, revision, choices } = (await me(owner)).work.cards.find(
+			(c: { id: string }) => c.id === id,
+		);
+		return post(p, "jobs", {
+			action,
+			id,
+			version,
+			revision,
+			...(action === "invite" ? { candidate: choices[0].candidate } : extra),
+		});
+	}
+	await job(owner, "invite");
+	await job(worker, "accept");
+	await job(guardian, "allow");
+	const frames: string[] = [];
+	owner.on("websocket", (ws) => {
+		if (ws.url().includes("socket.io"))
+			ws.on("framereceived", (e) => frames.push(String(e.payload)));
+	});
+	await owner.goto(origin);
+	await expect(owner.getByTestId("live")).toHaveText("Live updates connected");
+	await guardian.goto(origin);
+	await guardian.getByText("Offering approvals and safety limits").click();
+	await guardian.getByText(/Inbox ·/).click();
+	await job(guardian, "message", { preset: "Ready to help" });
+	const card = owner.getByTestId("job").first();
+	await expect(card).toContainText("GUARDIAN · Ready to help", {
+		timeout: 4000,
+	});
+	await job(worker, "report");
+	await admin.goto(origin);
+	await expect(admin.getByText(/Safety report/).first()).toBeVisible();
+	for (const page of [guardian, admin])
+		expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+	await guardian.getByRole("button", { name: "Revoke consent" }).click();
+	await expect
+		.poll(() => frames.some((f) => f.includes("revoked")), { timeout: 4000 })
+		.toBe(true);
+	await expect(card).toContainText("Canceled");
+	await expect(card).not.toContainText("Ready to help");
+	await expect(card.getByText("Safety controls")).toBeVisible();
+	expect(frames.join(" ")).not.toMatch(
+		/Ready to help|address|Solterra|demo-WORKER/i,
+	);
+	for (const page of pages) await page.context().close();
+});

@@ -32,7 +32,7 @@ async function event(
 	revoked = false,
 ) {
 	const id = randomUUID();
-	await tx`insert into outbox_events(id,kind,payload,due_at) values(${id},${revoked ? "consent.revoked" : "identity.changed"},${JSON.stringify({ actor: actor.id, subject, action })},now())`;
+	await tx`insert into outbox_events(id,kind,payload,due_at) values(${id},${revoked ? "consent.revoked" : "identity.changed"},${JSON.stringify({ actor: actor.id, subject, action })}::text::jsonb,now())`;
 	return id;
 }
 export async function apply(tx: Tx, a: Actor, b: Command) {
@@ -86,6 +86,8 @@ export async function apply(tx: Tx, a: Actor, b: Command) {
 	if (!p) throw new Denied();
 	const [link] =
 		await tx`select designated from guardian_links where child=${b.child} and guardian=${a.id}`;
+	if (p.paused && !(b.action === "consent" && !b.grant))
+		throw new Denied("AUTHORITY_PAUSED");
 	let revoke = false;
 	if (b.action === "link") {
 		if (link || !(await active(tx, b.child, area))) throw new Denied();

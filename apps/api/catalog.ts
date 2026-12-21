@@ -65,7 +65,13 @@ async function ownSchedule(tx: Tx, worker: string, date: string) {
 }
 
 // Keep the complete matching decision on the server. Only aliases cross the API.
-export async function candidates(tx: Tx, a: Actor, d: Draft, date: string) {
+export async function candidates(
+	tx: Tx,
+	a: Actor,
+	d: Draft,
+	date: string,
+	price = 0,
+) {
 	const owner = a.role === "HOMEOWNER" ? a.id : "demo-HOMEOWNER";
 	const rows =
 		await tx`select w.id,w.alias,w.neighborhood,p.age,g.curfew_hour,g.weekly_hours,
@@ -80,7 +86,7 @@ export async function candidates(tx: Tx, a: Actor, d: Draft, date: string) {
  join service_categories c on c.skill=o.skill and c.enabled
  join worker_availability_slots s on s.worker=w.id and s.day=extract(dow from ${d.date}::date)
  join neighborhood_memberships m on m.neighborhood=w.neighborhood and m.user_id=${owner} and m.status='active'
- where w.neighborhood=${a.neighborhood} and (${a.role === "HOMEOWNER"} or w.id=${a.id})
+ where g.local_scope and o.skill=any(g.categories) and g.max_price>=${price} and w.neighborhood=${a.neighborhood} and (${a.role === "HOMEOWNER"} or w.id=${a.id})
  order by w.alias`;
 	return rows
 		.filter((r) =>

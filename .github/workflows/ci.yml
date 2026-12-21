@@ -1,7 +1,7 @@
 name: BowTon simulation
 on:
   pull_request:
-    branches: [main, feat/sprint-0-foundation, feat/sprint-1-identity-guardian-authority, feat/sprint-2-catalog-availability-board]
+    branches: [main, feat/sprint-0-foundation, feat/sprint-1-identity-guardian-authority, feat/sprint-2-catalog-availability-board, feat/sprint-3-job-machine-mock-ledger]
   push:
     branches: ['feat/**']
 permissions:

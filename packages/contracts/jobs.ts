@@ -12,7 +12,19 @@ export const replies = [
 	"I need guardian help",
 	"Work is complete",
 ] as const;
+export const concerns = [
+	"Unwanted contact",
+	"Personal information",
+	"Unsafe work",
+	"Pressure or threats",
+	"Other concern",
+] as const;
 export const jobCommand = z.discriminatedUnion("action", [
+	z.strictObject({
+		action: z.literal("report"),
+		...ref,
+		reason: z.enum(concerns).optional(),
+	}),
 	z.strictObject({ action: z.literal("post"), draft, cents }),
 	z.strictObject({ action: z.literal("withdraw"), child: z.string().max(64) }),
 	z.strictObject({
@@ -64,7 +76,6 @@ export const jobCommand = z.discriminatedUnion("action", [
 			"cancel",
 			"dispute",
 			"block",
-			"report",
 		]),
 		...ref,
 	}),

@@ -15,6 +15,7 @@ export default async function Page() {
 				<span>Simulation</span>
 			</header>
 			<Identity
+				apiPort={Number(process.env.API_PORT || 4000)}
 				demo={["development", "test", "demo"].includes(
 					process.env.APP_ENV ?? "",
 				)}

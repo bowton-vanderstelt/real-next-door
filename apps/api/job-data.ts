@@ -19,6 +19,7 @@ export type Job = {
 	payment: string;
 	version: number;
 	revision: number;
+	frozen: boolean;
 };
 export function check(
 	ok: unknown,
@@ -45,7 +46,7 @@ export async function save(tx: Tx, j: Job, state: S) {
 	check(saved, "JOB_VERSION_CONFLICT", 409);
 }
 export async function audit(tx: Tx, a: Actor, id: string, action: string) {
-	await tx`insert into outbox_events(id,kind,payload,due_at) values(${randomUUID()},'job.changed',${JSON.stringify({ actor: a.id, role: a.role, id, action })},now())`;
+	await tx`insert into outbox_events(id,kind,payload,due_at) values(${randomUUID()},'job.changed',${JSON.stringify({ actor: a.id, role: a.role, id, action })}::text::jsonb,now())`;
 }
 export async function balance(tx: Tx, worker: string) {
 	const [row] =
@@ -86,7 +87,7 @@ export async function options(tx: Tx, j: Job, atStart = false) {
 		indoor: false,
 		equipment: catalog[j.skill].equipment,
 	};
-	return (await candidates(tx, owner, draft, clock.day)).map((w) => ({
+	return (await candidates(tx, owner, draft, clock.day, j.cents)).map((w) => ({
 		...w,
 		candidate: digest(`${j.id}:${w.id}`),
 	}));
@@ -121,7 +122,7 @@ export async function authority(tx: Tx, a: Actor, j: Job) {
 		invited,
 		admin,
 		party: owner || worker || guardian,
-		contact: !!visible,
+		contact: !!visible && !j.frozen,
 	};
 }
 export async function stop(tx: Tx, j: Job, a: Actor, reason: string) {
@@ -143,12 +144,25 @@ export async function protectJobs(tx: Tx, a: Actor) {
 		await tx`update job_invitations i set status='invalidated' from jobs j
 where i.job=j.id and i.status='pending' and
 (not exists(select from visible_workers where id=i.worker and neighborhood=j.neighborhood)
+or not exists(select from neighborhood_memberships where user_id=j.owner_id and neighborhood=j.neighborhood and status='active')
+or exists(select from guardian_policies p where p.child=i.worker and (not p.local_scope or not j.skill=any(p.categories) or j.cents>p.max_price))
 or exists(select from blocks where (actor=i.worker and target=j.owner_id) or (actor=j.owner_id and target=i.worker)))
 returning i.job`;
 	for (const { job } of invalidated) {
 		await tx`update jobs set version=version+1,state=case when exists(select from job_invitations where job=${job} and status='pending') then 'Requested' else 'Posted' end where id=${job} and state='Requested'`;
 		await audit(tx, a, job, "invitation-revoked");
 	}
+	const holds =
+		await tx`select id from jobs j where worker is not null and state in ('Guardian review','Negotiating','Awaiting payment','Scheduled') and not frozen and (not exists(select from visible_workers where id=j.worker)
+or not exists(select from neighborhood_memberships where user_id=j.owner_id and neighborhood=j.neighborhood and status='active')) for update`;
+	for (const row of holds) {
+		const j = await load(tx, row.id);
+		if (j.payment === "CAPTURED")
+			await tx`update jobs set frozen=true, version=version+1 where id=${j.id}`;
+		else await stop(tx, j, a, "Approval withdrawn");
+		await audit(tx, a, j.id, "authority-hold");
+	}
+	await tx`update notification_deliveries d set status='suppressed' where status in ('pending','failed','quiet') and not exists(select from permitted_alerts p where p.event_id=d.event_id and p.recipient=d.recipient)`;
 	const rows = await tx<
 		Job[]
 	>`select j.*,j.service_date::text as date from jobs j where worker is not null and state in ('Working','Confirm completion') and (not exists(select from visible_workers where id=j.worker)
@@ -156,5 +170,22 @@ or not exists(select from neighborhood_memberships where user_id=j.owner_id and 
 	for (const j of rows) {
 		await stop(tx, j, a, "Authority revoked");
 		await audit(tx, a, j.id, "safe-stop");
+	}
+}
+
+export async function expireHolds(tx: Tx, now: Date) {
+	await tx`select pg_advisory_xact_lock(71003)`;
+	const due =
+		await tx`select id from jobs where frozen and payment='CAPTURED' and state in ('Negotiating','Scheduled') and (service_date+make_time(hour,0,0)) at time zone 'America/Denver' <= ${now.toISOString()} for update`;
+	for (const row of due) {
+		const j = await load(tx, row.id);
+		const system = {
+			id: "system",
+			role: "SYSTEM",
+			neighborhood: j.neighborhood,
+			adult_verified: false,
+		};
+		await stop(tx, j, system, "Consent hold expired");
+		await audit(tx, system, j.id, "hold-expired");
 	}
 }

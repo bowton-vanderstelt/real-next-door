@@ -28,6 +28,8 @@ export async function migrate(tx: Tx) {
 		"0003_identity_receipts.sql",
 		"0004_catalog.sql",
 		"0005_jobs.sql",
+		"0006_safety.sql",
+		"0007_alerts.sql",
 	]) {
 		if (!(await tx`select name from migrations where name=${file}`).length) {
 			await tx.unsafe(readFileSync(new URL(file, import.meta.url), "utf8"));
@@ -38,7 +40,7 @@ export async function migrate(tx: Tx) {
 export async function seed(tx: Tx, reset = false) {
 	if (reset) {
 		await localOnly(tx);
-		await tx`truncate ledger_entries,ledger_transactions,dispute_settlements,disputes,moderation_actions,reports,job_reviews,job_messages,job_votes,job_terms,job_invitations,jobs,blocks,availability_exceptions,worker_availability_slots,service_offerings,worker_profiles,identity_receipts,sessions,neighborhood_memberships,verification_requests,guardian_codes,guardian_links,guardian_policies,user_roles,users,neighborhoods,feature_flags,outbox_events`;
+		await tx`truncate notifications,notification_deliveries,notification_preferences,authority_cases,block_owners,thread_reads,text_decisions,text_queue,ledger_entries,ledger_transactions,dispute_settlements,disputes,moderation_actions,reports,job_reviews,job_messages,job_votes,job_terms,job_invitations,jobs,blocks,availability_exceptions,worker_availability_slots,service_offerings,worker_profiles,identity_receipts,sessions,neighborhood_memberships,verification_requests,guardian_codes,guardian_links,guardian_policies,user_roles,users,neighborhoods,feature_flags,outbox_events`;
 	}
 	await tx`insert into neighborhoods(id,boundary) values ('Solterra Demo',st_makeenvelope(0,0,1,1,4326)),('Maple Grove Demo',st_makeenvelope(1,0,2,1,4326)) on conflict do nothing`;
 	for (const role of fixtures) {

@@ -164,6 +164,16 @@ article {
 .terms {
 	align-items: center;
 }
+.oversight label {
+	display: block;
+	margin: 0.6rem 0;
+}
+.community button,
+.community label {
+	margin: 0.3rem;
+	display: inline-block;
+	max-width: 100%;
+}
 .portfolio .terms label {
 	min-width: 0;
 	flex: 1 1 9rem;
@@ -175,10 +185,6 @@ article {
 	margin: 0.25rem 0;
 }
 
-.oversight label {
-	display: block;
-	margin: 0.6rem 0;
-}
 .board .hours label:first-child {
 	align-self: center;
 }
@@ -206,27 +212,9 @@ article {
 	max-width: 78rem;
 	padding: 4vw;
 }
-.columns {
-	display: grid;
-	grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
-	gap: 2rem;
-}
-.columns aside {
-	align-self: start;
-	position: sticky;
-	top: 0;
-	max-height: 95vh;
-	overflow: auto;
-}
 .community section {
 	padding: 1.35rem;
 	overflow-wrap: anywhere;
-}
-.community button,
-.community label {
-	margin: 0.3rem;
-	display: inline-block;
-	max-width: 100%;
 }
 .community input,
 .community select,
@@ -248,13 +236,4 @@ article {
 .community summary {
 	cursor: pointer;
 	padding: 0.6rem;
-}
-@media (max-width: 780px) {
-	.columns {
-		display: block;
-	}
-	.columns aside {
-		position: static;
-		max-height: none;
-	}
 }

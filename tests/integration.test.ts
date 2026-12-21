@@ -1,9 +1,10 @@
-import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
 import postgres from "postgres";
 import { config, locks, requireDemo } from "../packages/contracts/index.ts";
 import { drain, localOnly, migrate, seed } from "../packages/db/index.ts";
 import { FakeClock } from "../packages/test-support/index.ts";
+
 const settings = config();
 requireDemo(settings, "setup");
 const admin = postgres(settings.DATABASE_URL);
@@ -65,7 +66,12 @@ test("outbox", async () => {
 	await sql`insert into outbox_events(id,kind,due_at) values('later','demo.seed',${new Date(+clock.now() + 1)})`;
 	assert.deepEqual(await drain(sql, clock.now()), ["foundation"]);
 	await sql`update outbox_events set delivered_at=null`;
-	await Promise.all([drain(sql, clock.now()), drain(sql, clock.now())]);
+	const restarted = postgres(settings.DATABASE_URL, { database });
+	try {
+		await Promise.all([drain(restarted, clock.now()), drain(sql, clock.now())]);
+	} finally {
+		await restarted.end();
+	}
 	assert.equal((await sql`select * from audit_logs`).length, 1);
 	await assert.rejects(sql`delete from audit_logs`, /append only/);
 	clock.advance(1);
@@ -73,6 +79,7 @@ test("outbox", async () => {
 });
 
 import { buildApi } from "../apps/api/server.ts";
+
 const origin = "http://localhost:3000";
 test("identity HTTP protections, session revocation and RBAC", async (t) => {
 	const api = await buildApi(sql, settings);
@@ -299,7 +306,7 @@ test("guardian code safety, consent races and scoped verification", async (t) =>
 });
 
 test("catalog scopes matches and protects schedules under concurrent edits", async (t) => {
-	const name = database + "_catalog";
+	const name = `${database}_catalog`;
 	await admin`create database ${admin(name)}`;
 	const sql = postgres(settings.DATABASE_URL, {
 		database: name,

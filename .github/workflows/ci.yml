@@ -1,13 +1,17 @@
 name: BowTon simulation
 on:
   pull_request:
-    branches: [main, feat/sprint-0-foundation, feat/sprint-1-identity-guardian-authority, feat/sprint-2-catalog-availability-board, feat/sprint-3-job-machine-mock-ledger, feat/sprint-4-oversight-safety-realtime, feat/sprint-5-financial-infra-deadlines, feat/sprint-6-dispatch-recurring-subscriptions, feat/sprint-7-weather-episodes-dispatch]
+    branches: [main, feat/sprint-0-foundation, feat/sprint-1-identity-guardian-authority, feat/sprint-2-catalog-availability-board, feat/sprint-3-job-machine-mock-ledger, feat/sprint-4-oversight-safety-realtime, feat/sprint-5-financial-infra-deadlines, feat/sprint-6-dispatch-recurring-subscriptions, feat/sprint-7-weather-episodes-dispatch, feat/sprint-8-discovery-faves-feed]
   push:
     branches: ['feat/**']
 permissions:
   contents: read
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        viewport: [desktop, mobile]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -42,5 +46,15 @@ jobs:
       - run: pnpm build
       - run: pnpm exec playwright install --with-deps chromium
       - name: Browser health and axe accessibility at mobile and desktop widths
-        run: pnpm test:e2e
+        run: pnpm test:e2e --project=${{ matrix.viewport }}
       - run: git diff --exit-code -- sprout
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build simulation images without publishing
+        run: |
+          for role in api worker web; do
+            docker build -f infra/Dockerfile --target "$role" -t "bowton-$role:rc" .
+            docker run --rm "bowton-$role:rc" node -e 'if(process.getuid()===0 || process.env.APP_ENV!=="production")process.exit(1)'
+          done

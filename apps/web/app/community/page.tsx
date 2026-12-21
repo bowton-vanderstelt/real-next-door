@@ -10,7 +10,7 @@ import {
 	reactions,
 	replies,
 } from "../../../../packages/contracts/community";
-import { Tracker, useLive } from "../tracker";
+import { useLive } from "../tracker";
 
 type Item = {
 	id: string;
@@ -461,9 +461,6 @@ export default function Community() {
 							))}
 						</section>
 					</div>
-					<aside>
-						<Tracker />
-					</aside>
 				</div>
 			)}
 		</main>

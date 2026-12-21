@@ -1,10 +1,12 @@
 "use client";
+import { Finance, type FinancialView } from "./finance";
 import { io } from "socket.io-client";
 import { Hub, Controls, type HubData, type Limits } from "./hub";
 import { Jobs, type Work } from "./jobs";
 import { Board, type Listing } from "./board";
 import { useState, useEffect, useCallback, useRef } from "react";
 type Profile = {
+	finance: FinancialView | null;
 	id: string;
 	role: string;
 	enabled: boolean;
@@ -109,6 +111,7 @@ export function Identity({
 						: `Request declined. ${body.error}`,
 				);
 			else if (body.code) setCode(body.code);
+			else if (body.status) setNotice(`Payment request · ${body.status}`);
 			else if (path === "jobs")
 				setNotice(
 					body.withdrawn ? "Simulated withdrawal complete." : "Job updated.",
@@ -193,6 +196,14 @@ export function Identity({
 						<p data-testid="live">
 							{live ? "Live updates connected" : "Checking for updates"}
 						</p>
+						{me.finance && (
+							<Finance
+								data={me.finance}
+								demo={demo}
+								admin={me.role === "ADMIN"}
+								send={(data) => post("finance", data)}
+							/>
+						)}
 						{me.hub && (
 							<Hub data={me.hub} send={safety} admin={me.role === "ADMIN"} />
 						)}

@@ -1,5 +1,7 @@
+import { reconcile } from "../api/reconciliation.ts";
 import { deliver } from "../../packages/db/alerts.ts";
-import { expireHolds } from "../api/job-data.ts";
+import { runDeadlines } from "../api/deadlines.ts";
+import { recoverPayments } from "../api/payments.ts";
 import postgres from "postgres";
 import { setTimeout as wait } from "node:timers/promises";
 import { config } from "../../packages/contracts/index.ts";
@@ -7,7 +9,9 @@ import { drain } from "../../packages/db/index.ts";
 const sql = postgres(config().DATABASE_URL);
 for (;;) {
 	try {
-		await sql.begin((tx) => expireHolds(tx, new Date()));
+		await runDeadlines(sql, () => new Date());
+		await recoverPayments(sql, new Date());
+		await reconcile(sql);
 		const ids = await drain(sql, new Date());
 		if (ids.length) console.log("Delivered", ids);
 		await deliver(sql, new Date());

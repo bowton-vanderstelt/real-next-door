@@ -16,16 +16,18 @@ export function postings(
 		award > cents
 	)
 		throw RangeError("Invalid cents");
-	const payable = `worker:${worker}`;
-	const liability = `job:${job}`;
-	if (kind === "capture") return { clearing: cents, [liability]: -cents };
-	if (kind === "withdrawal") return { [payable]: cents, clearing: -cents };
+	const payable = `WORKER_PAYABLE:${worker}`;
+	const liability = `JOB_PAYMENT_LIABILITY:${job}`;
+	if (kind === "capture")
+		return { PROCESSOR_CLEARING: cents, [liability]: -cents };
+	if (kind === "withdrawal")
+		return { [payable]: cents, PROCESSOR_CLEARING: -cents };
 	const gross = kind === "release" ? cents : kind === "refund" ? 0 : award;
 	const commission = fee(gross);
 	return {
 		[liability]: cents,
 		[payable]: commission - gross,
-		revenue: -commission,
-		refund: gross - cents,
+		PLATFORM_REVENUE: -commission,
+		PENDING_REFUNDS: gross - cents,
 	};
 }

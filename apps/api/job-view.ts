@@ -69,7 +69,7 @@ export async function dashboard(tx: Tx, a: Actor) {
 				? []
 				: await tx`select stars,preset,case when reviewer=${j.owner_id} then 'HOMEOWNER' else 'WORKER' end as role from job_reviews where job=${j.id}`;
 		const [result] =
-			await tx`select coalesce(-sum(cents) filter(where account like 'worker:%'),0)::int as earned,coalesce(-sum(cents) filter(where account='refund'),0)::int as refund,coalesce(-sum(cents) filter(where account='revenue'),0)::int as fee from ledger_entries e join ledger_transactions t on t.id=e.header where job=${j.id}`;
+			await tx`select coalesce(-sum(cents) filter(where account like 'worker:%' or account like 'WORKER_PAYABLE:%'),0)::int as earned,coalesce(-sum(cents) filter(where account in ('refund','PENDING_REFUNDS') and kind in ('refund','settlement')),0)::int as refund,coalesce(-sum(cents) filter(where account in ('revenue','PLATFORM_REVENUE')),0)::int as fee from ledger_entries e join ledger_transactions t on t.id=e.header where job=${j.id}`;
 		const {
 			id,
 			skill,

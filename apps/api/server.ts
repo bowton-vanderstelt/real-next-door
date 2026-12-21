@@ -1,3 +1,5 @@
+import { finance, review, resolve } from "./reconciliation.ts";
+import { processAttempt } from "./payments.ts";
 import { realtime } from "./realtime.ts";
 import { safety, intervene, hub } from "./safety.ts";
 import { jobCommand } from "../../packages/contracts/jobs.ts";
@@ -161,6 +163,7 @@ export async function buildApi(
 					: [];
 			return {
 				id: a.id,
+				finance: enabled ? await finance(tx, a) : null,
 				hub: enabled ? await hub(tx, a) : null,
 				work: enabled ? await dashboard(tx, a) : null,
 				role: a.role,
@@ -209,12 +212,20 @@ export async function buildApi(
 		async (req) => {
 			const b = jobCommand.parse(req.body);
 			const key = z.uuid().parse(req.headers["idempotency-key"]);
-			return authenticated(req, async (tx, a) => {
+			const result = await authenticated(req, async (tx, a) => {
 				const [receipt] =
 					await tx`insert into identity_receipts(actor,request_id) values(${a.id},${key}) on conflict do nothing returning request_id`;
 				if (!receipt) throw new Denied("DUPLICATE_COMMAND", 409);
 				return runJob(tx, a, b, key, !prod, simulation);
 			});
+			if ("operation" in result && result.operation) {
+				await processAttempt(sql, result.operation, simulation.now());
+				const [attempt] =
+					await sql`select status from payment_attempts where id=${result.operation}`;
+				if (attempt.status !== "succeeded")
+					return { operation: result.operation, status: attempt.status };
+			}
+			return result;
 		},
 	);
 	api.post(
@@ -240,5 +251,16 @@ export async function buildApi(
 			return card;
 		}),
 	);
+	api.get("/api/finance", async (req) => authenticated(req, finance));
+	api.post("/api/finance", limited, async (req) => {
+		const input = review.parse(req.body);
+		const key = z.uuid().parse(req.headers["idempotency-key"]);
+		return authenticated(req, async (tx, a) => {
+			const [receipt] =
+				await tx`insert into identity_receipts(actor,request_id) values(${a.id},${key}) on conflict do nothing returning request_id`;
+			if (!receipt) throw new Denied("DUPLICATE_COMMAND", 409);
+			return resolve(tx, a, input, !prod);
+		});
+	});
 	return api;
 }

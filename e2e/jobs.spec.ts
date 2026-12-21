@@ -4,7 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 test("one-off completion, cancellation and partial settlement across four sessions", async ({
 	browser,
 }) => {
-	test.setTimeout(150000);
+	test.setTimeout(210000);
 	const origin = "http://localhost:3000";
 	async function signIn(role: string) {
 		const context = await browser.newContext();
@@ -98,6 +98,26 @@ test("one-off completion, cancellation and partial settlement across four sessio
 	expect((await new AxeBuilder({ page: owner }).analyze()).violations).toEqual(
 		[],
 	);
+	await guardian.reload();
+	await guardian.getByRole("button", { name: "Simulate withdrawal" }).click();
+	await guardian.getByText(/Payment activity · Simulation/).click();
+	await expect(guardian.getByText("payout · $63.00 · succeeded")).toBeVisible({
+		timeout: 20000,
+	});
+	await admin.reload();
+	await admin.getByText(/Financial review · Simulation/).click();
+	await expect(admin.getByText("refund · $30.00 · succeeded")).toBeVisible();
+	await admin
+		.getByRole("button", { name: "Simulate chargeback" })
+		.first()
+		.click();
+	await expect(admin.getByText("Post-completion chargeback")).toBeVisible();
+	for (const page of [admin, guardian])
+		expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+	await admin.getByRole("button", { name: "Reverse chargeback" }).click();
+	await expect(admin.getByText("Chargeback reversed")).toBeVisible();
+	await admin.getByRole("button", { name: "Acknowledge review" }).click();
+	await expect(admin.getByText("No outstanding differences")).toBeVisible();
 	for (const p of [owner, worker, guardian, admin]) await p.context().close();
 });
 

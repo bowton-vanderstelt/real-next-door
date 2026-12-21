@@ -1,3 +1,5 @@
+import { board, preview, saveSchedule } from "./catalog.ts";
+import { draft, schedule } from "../../packages/contracts/catalog.ts";
 import { randomBytes } from "node:crypto";
 import { verify } from "@node-rs/argon2";
 import cookie from "@fastify/cookie";
@@ -130,10 +132,11 @@ export async function buildApi(
 				enabled && a.role === "GUARDIAN" && a.adult_verified
 					? await tx`select p.*,l.designated,u.alias,array(select guardian from guardian_links where child=p.child and guardian<>l.guardian) as others from guardian_links l join guardian_policies p using(child) join users u on u.id=l.child where l.guardian=${a.id}`
 					: [];
-			const workers =
-				enabled && a.role === "HOMEOWNER"
-					? await tx`select alias from visible_workers where neighborhood=${a.neighborhood}`
-					: [];
+			const listing =
+				enabled && (a.role === "HOMEOWNER" || a.role === "WORKER")
+					? await board(tx, a)
+					: null;
+			const workers = listing?.workers ?? [];
 			const requests =
 				enabled && a.role === "ADMIN"
 					? await tx`select id,applicant,neighborhood from verification_requests where status='pending' and neighborhood in (select neighborhood from neighborhood_memberships where user_id=${a.id} and status='active')`
@@ -150,6 +153,7 @@ export async function buildApi(
 				memberships,
 				children,
 				workers,
+				listing,
 				requests,
 				members,
 			};
@@ -159,16 +163,25 @@ export async function buildApi(
 		"/api/command",
 		{ config: { rateLimit: { max: 40, timeWindow: "1 minute" } } },
 		async (req, res) => {
-			const b = command.parse(req.body);
+			const b = z.union([command, schedule]).parse(req.body);
 			const requestId = z.uuid().parse(req.headers["idempotency-key"]);
 			const result = await authenticated(req, async (tx, a) => {
 				const [receipt] =
 					await tx`insert into identity_receipts(actor,request_id) values(${a.id},${requestId}) on conflict do nothing returning request_id`;
 				if (!receipt) throw new Denied("DUPLICATE_COMMAND", 409);
+				if (b.action === "schedule") return saveSchedule(tx, a, b);
 				return apply(tx, a, b);
 			});
-			if (result.error) res.code(403);
+			if ("error" in result && result.error) res.code(403);
 			return result;
+		},
+	);
+	api.post(
+		"/api/board/preview",
+		{ config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
+		async (req) => {
+			const d = draft.parse(req.body);
+			return authenticated(req, (tx, a) => preview(tx, a, d));
 		},
 	);
 	return api;

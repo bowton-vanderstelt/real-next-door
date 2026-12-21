@@ -36,3 +36,78 @@ test("runner orders by due time then insertion", async () => {
 	await runner.drain(clock.now);
 	assert.deepEqual(seen, [1, 2, 0]);
 });
+
+import {
+	allowed,
+	eligible,
+	nextSaturday,
+	type Draft,
+	type Candidate,
+} from "../packages/domain/catalog.ts";
+const today = "2026-12-25";
+const job: Draft = {
+	skill: "leaves",
+	hour: 10,
+	date: "2026-12-26",
+	equipment: "Hand rake",
+	indoor: false,
+};
+const candidate: Candidate = {
+	active: true,
+	consent: true,
+	blocked: false,
+	selfDealing: false,
+	age: 14,
+	weeklyHours: 1,
+	curfew: 11,
+	neighborhood: "A",
+	skills: ["leaves", "water"],
+	slots: [{ day: 6, start: 10, end: 11 }],
+	exceptions: [],
+};
+test("catalog only allows future outdoor weekend work with approved tools", () => {
+	assert.equal(nextSaturday(today), job.date);
+	assert.equal(nextSaturday(job.date), "2027-01-02");
+	assert.ok(allowed(job, today));
+	assert.ok(!allowed(job, job.date));
+	for (const patch of [
+		{ indoor: true },
+		{ equipment: "Leaf blower" },
+		{ hour: 9 },
+		{ hour: 16 },
+		{ date: "2026-12-28" },
+		{ date: "2027-02-30" },
+	]) {
+		assert.equal(allowed({ ...job, ...patch }, today), false);
+	}
+});
+test("eligibility requires all gates and the complete hour", () => {
+	assert.ok(eligible(candidate, job, "A", today));
+	const failures: Partial<Candidate>[] = [
+		{ active: false },
+		{ consent: false },
+		{ blocked: true },
+		{ selfDealing: true },
+		{ age: 11 },
+		{ age: 17 },
+		{ weeklyHours: 0 },
+		{ curfew: 10 },
+		{ neighborhood: "B" },
+		{ skills: ["water"] },
+		{ slots: [] },
+		{ exceptions: [job.date] },
+		{ slots: [{ day: 6, start: 9, end: 10 }] },
+	];
+	for (const patch of failures)
+		assert.equal(
+			eligible({ ...candidate, ...patch }, job, "A", today),
+			false,
+			JSON.stringify(patch),
+		);
+	const sweep: Draft = { ...job, skill: "sweep", equipment: "Broom" };
+	for (const age of [14, 15, 16])
+		assert.equal(
+			eligible({ ...candidate, age, skills: ["sweep"] }, sweep, "A", today),
+			age >= 15,
+		);
+});

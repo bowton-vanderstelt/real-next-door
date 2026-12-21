@@ -118,3 +118,40 @@ article {
 	outline: 3px solid #904600;
 	outline-offset: 3px;
 }
+.board {
+	border-top: 1px solid #bad0c4;
+	margin: 2rem 0;
+	padding-top: 1rem;
+}
+.board h3 {
+	font-size: 1.45rem;
+	letter-spacing: -0.035em;
+	margin: 0.6rem 0;
+}
+.board ul {
+	list-style: none;
+	padding: 0;
+}
+.board li {
+	padding: 1rem 0;
+	border-bottom: 1px solid #bad0c4;
+	line-height: 1.7;
+}
+.board summary {
+	font-weight: 700;
+	text-decoration: underline;
+	text-underline-offset: 4px;
+}
+.board .row {
+	align-items: end;
+}
+.board .composer p {
+	width: 100%;
+	margin: 0 0 0.75rem;
+}
+.board label {
+	min-width: 0;
+}
+.board .hours label:first-child {
+	align-self: center;
+}

@@ -202,3 +202,59 @@ article {
 .oversight button {
 	margin: 0.4rem 0;
 }
+.community {
+	max-width: 78rem;
+	padding: 4vw;
+}
+.columns {
+	display: grid;
+	grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+	gap: 2rem;
+}
+.columns aside {
+	align-self: start;
+	position: sticky;
+	top: 0;
+	max-height: 95vh;
+	overflow: auto;
+}
+.community section {
+	padding: 1.35rem;
+	overflow-wrap: anywhere;
+}
+.community button,
+.community label {
+	margin: 0.3rem;
+	display: inline-block;
+	max-width: 100%;
+}
+.community input,
+.community select,
+.tracker progress,
+.community img {
+	max-width: 100%;
+	display: block;
+}
+.community article,
+.tracker article {
+	margin: 1rem 0;
+	padding: 1rem;
+	border-left: 4px solid #378561;
+	background: #eff6ee;
+}
+.tracker {
+	background: #e1f1ea;
+}
+.community summary {
+	cursor: pointer;
+	padding: 0.6rem;
+}
+@media (max-width: 780px) {
+	.columns {
+		display: block;
+	}
+	.columns aside {
+		position: static;
+		max-height: none;
+	}
+}

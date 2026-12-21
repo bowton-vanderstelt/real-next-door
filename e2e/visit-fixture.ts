@@ -1,5 +1,5 @@
-import { expect, type Browser, type Page } from "@playwright/test";
 import { setTimeout as wait } from "node:timers/promises";
+import { type Browser, expect, type Page } from "@playwright/test";
 export async function visitFixture(browser: Browser) {
 	const origin = "http://localhost:3000";
 	async function post(p: Page, path: string, data: object) {
@@ -11,7 +11,7 @@ export async function visitFixture(browser: Browser) {
 		// Fast CI runs share the demo login quota across browser contexts.
 		// Honor one server cooldown only for fixture sign-in. Never replay commands.
 		let res = await request();
-		if (path === "demo" && res.status() === 429) {
+		if ((path === "demo" || path === "login") && res.status() === 429) {
 			const seconds = Number(res.headers()["retry-after"] ?? 60);
 			expect(seconds).toBeGreaterThanOrEqual(0);
 			expect(seconds).toBeLessThanOrEqual(60);

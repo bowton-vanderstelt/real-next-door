@@ -1,12 +1,11 @@
-import { expireHolds } from "../apps/api/job-data.ts";
-import { deliver } from "../packages/db/alerts.ts";
-import { drain } from "../packages/db/index.ts";
-import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { type TestContext, test } from "node:test";
 import postgres from "postgres";
-import { config, requireDemo } from "../packages/contracts/index.ts";
-import { migrate, seed, localOnly } from "../packages/db/index.ts";
+import { expireHolds } from "../apps/api/job-data.ts";
 import { buildApi } from "../apps/api/server.ts";
+import { config, requireDemo } from "../packages/contracts/index.ts";
+import { deliver } from "../packages/db/alerts.ts";
+import { drain, localOnly, migrate, seed } from "../packages/db/index.ts";
 
 const owner = "HOMEOWNER",
 	worker = "WORKER",
@@ -158,6 +157,7 @@ async function fixture(t: TestContext) {
 	}
 	return {
 		db,
+		api,
 		candidate,
 		cookies,
 		post,
@@ -744,16 +744,17 @@ test("revoked guardian loses history and suspended participants lose their sessi
 	assert.equal((await f.me(worker)).error, "AUTH_REQUIRED");
 });
 
-import { FakeClock } from "../packages/test-support/index.ts";
+import { runDeadlines } from "../apps/api/deadlines.ts";
+import { enqueue } from "../apps/api/finance-data.ts";
+import { runJob } from "../apps/api/job-command.ts";
 import {
 	callback,
 	processAttempt,
 	recoverPayments,
 } from "../apps/api/payments.ts";
-import { runDeadlines } from "../apps/api/deadlines.ts";
 import { reconcile } from "../apps/api/reconciliation.ts";
-import { enqueue } from "../apps/api/finance-data.ts";
-import { runJob } from "../apps/api/job-command.ts";
+import { FakeClock } from "../packages/test-support/index.ts";
+
 const hour = 3600000;
 type F = Awaited<ReturnType<typeof fixture>>;
 async function completion(f: F) {
@@ -1022,9 +1023,10 @@ test("failed capture allows retry and processor fees stay separate", async (t) =
 	);
 });
 
-import { instant, addDays } from "../packages/domain/recurrence.ts";
 import { runSchedule } from "../apps/api/dispatch.ts";
 import { token } from "../apps/api/visit-data.ts";
+import { addDays, instant } from "../packages/domain/recurrence.ts";
+
 async function recurringFixture(t: TestContext) {
 	const f = await fixture(t);
 	await f.link();
@@ -1367,8 +1369,9 @@ test("recurring overnight quiet-hour change defers primary then respects backup 
 });
 
 import { replay } from "../apps/api/weather.ts";
-import type { Scenario } from "../packages/providers/weather.ts";
 import type { Rule } from "../packages/domain/weather.ts";
+import type { Scenario } from "../packages/providers/weather.ts";
+
 const weather: Rule = {
 	metric: "snowfall",
 	hours: 12,
@@ -1456,6 +1459,15 @@ test("weather missing interval requires homeowner confirmation and manual retrie
 	const f = await weatherFixture(t);
 	const ref = await f.createPlan({ weather });
 	await f.play("missing");
+	const dashboard = await f.ok(
+		f.api.inject({
+			url: "/api/weather",
+			headers: { cookie: f.cookies[owner] },
+		}),
+	);
+	assert.equal(dashboard.episodes[0].covered, false);
+	assert.equal(dashboard.rules[0].value, null);
+	assert.equal(dashboard.rules[0].rule.operator, weather.operator);
 	assert.equal((await f.offers()).length, 0);
 	const trigger = { ...ref, action: "trigger", confirmed: true };
 	assert.equal((await f.send(worker, trigger)).statusCode, 403);
@@ -1528,4 +1540,173 @@ test("weather replay refuses nonadmin and unmarked DB, late fill completes cover
 	assert.equal((await f.offers()).length, 0);
 	await f.play("exact");
 	assert.equal((await f.offers()).length, 1);
+});
+
+import sharp from "sharp";
+
+async function neighborhood(t: TestContext) {
+	const f = await fixture(t);
+	await f.link();
+	await f.grant();
+	const act = (role: string, data: object) =>
+		f.ok(f.post(role, "community", data));
+	const read = (role: string, url = "/api/community") =>
+		f.api.inject({ url, headers: { cookie: f.cookies[role] } });
+	const view = async (role: string, query = "") =>
+		f.ok(read(role, `/api/community${query}`));
+	for (const name of ["feed", "faves", "search"])
+		await act(admin, { action: "feature", name, enabled: true });
+	const id = (await act(worker, { action: "showcase", skill: "leaves" })).id;
+	const alias = (await view(owner)).directory[0].worker;
+	await act(owner, { action: "fave", worker: alias, enabled: true });
+	return { ...f, act, read, view, id, alias };
+}
+test("community 12: structured publishing, search, scoped saves, moderation and consent", async (t) => {
+	const f = await neighborhood(t);
+	const street = "812 Imaginary Road";
+	await f.act(owner, { action: "comment", id: f.id, body: "Great work" });
+	await f.act(guardian, { action: "react", id: f.id, reaction: "Helpful" });
+	await f.act(owner, {
+		action: "recommendation",
+		worker: f.alias,
+		skill: "leaves",
+	});
+	await f.act(owner, {
+		action: "saveSearch",
+		filters: { query: "rake", skill: "leaves" },
+	});
+	for (const payload of [
+		{ action: "update", body: street },
+		{ action: "comment", id: f.id, body: street },
+		{ action: "saveSearch", filters: { query: street } },
+	])
+		assert.ok((await f.post(owner, "community", payload)).statusCode >= 400);
+	const view = await f.view(owner, "?query=rake&skill=leaves");
+	assert.equal(view.directory.length, 1);
+	assert.equal(view.posts.length, 3);
+	assert.equal(
+		view.posts.find((p: { id: string }) => p.id === f.id).reactions,
+		1,
+	);
+	assert.equal(view.saved.length, 1);
+	assert.equal((await f.view(guardian)).saved.length, 0);
+	assert.ok(view.directory[0].favorite);
+	assert.ok(
+		!JSON.stringify([
+			view,
+			await f.me(owner),
+			await f.view(owner, `?query=${encodeURIComponent(street)}`),
+			await f.db`select payload from outbox_events`,
+		]).includes(street),
+	);
+	const comment = view.posts.find((p: { parent: string }) => p.parent);
+	await f.act(worker, { action: "report", id: comment.id });
+	const report = (await f.view(admin)).reports[0];
+	await f.act(admin, { action: "resolve", id: report.id, hide: true });
+	assert.equal((await f.view(owner)).posts.length, 2);
+	assert.equal(
+		(
+			await f.db`select from community_reports where evidence->>'body'='Great work'`
+		).length,
+		1,
+	);
+	const policy = (await f.me(guardian)).children[0];
+	await f.ok(
+		f.post(guardian, "command", {
+			action: "consent",
+			child: policy.child,
+			version: policy.version,
+			grant: false,
+		}),
+	);
+	const revoked = await f.view(owner, "?query=rake");
+	assert.equal(revoked.posts.length + revoked.directory.length, 0);
+	assert.equal((await f.view(owner, "?kind=faves")).directory.length, 0);
+	assert.equal(
+		(
+			await f.post(worker, "community", {
+				action: "update",
+				body: "Garden care day",
+			})
+		).statusCode,
+		403,
+	);
+});
+test("community media quarantine, independent review, neighborhood scope and immediate blocking", async (t) => {
+	const f = await neighborhood(t);
+	const png = await sharp({
+		create: { width: 10, height: 10, channels: 3, background: "green" },
+	})
+		.png()
+		.toBuffer();
+	const data = {
+		action: "upload",
+		kind: "feed",
+		id: f.id,
+		mime: "image/png",
+		image: png.toString("base64"),
+	};
+	assert.equal(
+		(await f.post(worker, "community", { ...data, mime: "image/jpeg" }))
+			.statusCode,
+		422,
+	);
+	const { id } = await f.act(worker, data);
+	const url = `/api/media/${id}`;
+	assert.equal((await f.read(owner, url)).statusCode, 404);
+	assert.equal((await f.read(admin, url)).statusCode, 200);
+	const approval = { action: "reviewMedia", id, approve: true };
+	assert.equal((await f.post(worker, "community", approval)).statusCode, 403);
+	await f.act(admin, approval);
+	assert.equal(
+		(await f.read(owner, url)).headers["content-type"],
+		"image/jpeg",
+	);
+	await f.db`update users set neighborhood='Maple Grove Demo' where id='demo-ADMIN'`;
+	assert.equal((await f.view(admin)).posts.length, 0);
+	assert.equal((await f.read(admin, url)).statusCode, 404);
+	await f.act(owner, { action: "blockAuthor", id: f.id });
+	assert.equal((await f.read(owner, url)).statusCode, 404);
+	assert.equal((await f.view(owner)).posts.length, 0);
+	assert.equal((await f.view(owner, "?kind=faves")).directory.length, 0);
+});
+test("community channels fan out once, wait for quiet hours, recheck SMS and suppress on unsubscribe", async (t) => {
+	const f = await neighborhood(t);
+	const sms = { action: "subscribe", channel: "sms", enabled: true };
+	assert.equal((await f.post(owner, "community", sms)).statusCode, 403);
+	await f.act(admin, { action: "feature", name: "sms", enabled: true });
+	for (const channel of ["email", "push", "sms"])
+		await f.act(owner, { ...sms, channel });
+	await f.act(owner, { action: "testAlert" });
+	const quiet = instant("2032-03-06", 2),
+		day = instant("2032-03-06", 10);
+	await drain(f.db, quiet);
+	await deliver(f.db, quiet);
+	const rows = () =>
+		f.db`select * from notification_deliveries where recipient='demo-HOMEOWNER' and topic='Neighborhood activity'`;
+	assert.equal((await rows()).filter((r) => r.status === "quiet").length, 4);
+	await Promise.all([deliver(f.db, day), deliver(f.db, day)]);
+	const [event] = await rows();
+	await f.db`update notification_deliveries set status='pending' where event_id=${event.event_id}`;
+	await deliver(f.db, new Date(+day + 120000));
+	const captures = await f.db`select * from channel_captures`;
+	assert.equal(captures.length, 3);
+	assert.doesNotMatch(
+		JSON.stringify(captures.map((c) => c.payload)),
+		/address|street|road|Solterra|\d/i,
+	);
+	assert.equal(
+		(await f.db`select from notifications where event_id=${event.event_id}`)
+			.length,
+		1,
+	);
+	await f.act(owner, { action: "testAlert" });
+	await f.act(owner, { ...sms, channel: "push", enabled: false });
+	await f.act(admin, { action: "feature", name: "sms", enabled: false });
+	await drain(f.db, day);
+	await deliver(f.db, day);
+	assert.equal(
+		(await rows()).filter((r) => r.status === "suppressed").length,
+		2,
+	);
 });

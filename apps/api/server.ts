@@ -1,0 +1,175 @@
+import { randomBytes } from "node:crypto";
+import { verify } from "@node-rs/argon2";
+import cookie from "@fastify/cookie";
+import rateLimit from "@fastify/rate-limit";
+import Fastify, { type FastifyRequest, type FastifyReply } from "fastify";
+import type postgres from "postgres";
+import { z } from "zod";
+import {
+	type config,
+	health,
+	requireDemo,
+} from "../../packages/contracts/index.ts";
+import { login, role, command } from "../../packages/contracts/identity.ts";
+import { active, apply, Denied, digest, type Actor } from "./authority.ts";
+
+export async function buildApi(
+	sql: postgres.Sql,
+	settings: ReturnType<typeof config>,
+) {
+	const api = Fastify({ bodyLimit: 4096 });
+	const prod = settings.APP_ENV === "production";
+	const origin = prod ? process.env.WEB_ORIGIN : "http://localhost:3000";
+	const options = {
+		httpOnly: true,
+		sameSite: "strict",
+		secure: true,
+		path: "/",
+	} as const;
+	const key = "__Host-bowton";
+	const token = (req: FastifyRequest) => digest(req.cookies[key] ?? "");
+	const limited = {
+		config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+	};
+	await api.register(cookie);
+	await api.register(rateLimit, { global: false });
+	api.addHook("onRequest", async (req, res) => {
+		res.header("Cache-Control", "private, no-store");
+		if (req.method === "POST") {
+			if (prod && req.url === "/api/demo")
+				throw new Denied("FEATURE_LOCKED_BY_DEPLOYMENT");
+			if (!origin || req.headers.origin !== origin)
+				throw new Denied("ORIGIN_DENIED");
+			if (req.headers["content-type"]?.split(";")[0] !== "application/json")
+				throw new Denied("JSON_REQUIRED", 415);
+		}
+	});
+	api.setErrorHandler((err: Error & { statusCode?: number }, _, res) => {
+		const status = err instanceof z.ZodError ? 400 : (err.statusCode ?? 500);
+		res.code(status).send({
+			error:
+				err instanceof Denied
+					? err.message
+					: status === 429
+						? "RATE_LIMITED"
+						: status === 500
+							? "INTERNAL_ERROR"
+							: "INVALID_REQUEST",
+		});
+	});
+	api.get("/health", () => health.parse({ status: "ok", simulation: true }));
+	async function issue(
+		req: FastifyRequest,
+		res: FastifyReply,
+		id: string,
+		selected: string,
+	) {
+		const secret = randomBytes(32).toString("hex");
+		await sql.begin(async (tx) => {
+			await tx`delete from sessions where token_hash=${token(req)} or expires_at<=now()`;
+			const [session] =
+				await tx`insert into sessions select ${digest(secret)},user_id,role,now()+interval '8 hours' from user_roles where user_id=${id} and role=${selected} returning role`;
+			if (!session) throw new Denied();
+		});
+		res.setCookie(key, secret, { ...options, maxAge: 28800 });
+		return { ok: true };
+	}
+	async function authenticated<T>(
+		req: FastifyRequest,
+		fn: (tx: postgres.TransactionSql, a: Actor) => Promise<T>,
+	) {
+		return sql.begin(async (tx) => {
+			const [a] = await tx<
+				Actor[]
+			>`select u.id,u.adult_verified,u.neighborhood,s.role from sessions s join users u on s.user_id=u.id where token_hash=${token(req)} and expires_at>now() and (not u.fixture or ${!prod}) for update of s`;
+			if (!a) throw new Denied("AUTH_REQUIRED", 401);
+			return fn(tx, a);
+		});
+	}
+	api.post("/api/login", limited, async (req, res) => {
+		const b = login.parse(req.body);
+		const [u] =
+			await sql`select id,password_hash from users where id=${b.user} and (not fixture or ${!prod})`;
+		if (!u?.password_hash || !(await verify(u.password_hash, b.password)))
+			throw new Denied("AUTH_REQUIRED", 401);
+		return issue(req, res, u.id, b.role);
+	});
+	api.post("/api/demo", limited, async (req, res) => {
+		if (prod) throw new Denied("FEATURE_LOCKED_BY_DEPLOYMENT");
+		requireDemo(settings, "role");
+		const selected = z.strictObject({ role }).parse(req.body).role;
+		const [u] =
+			await sql`select id from users where id=${`demo-${selected}`} and fixture`;
+		if (!u) throw new Denied();
+		return issue(req, res, u.id, selected);
+	});
+	api.post("/api/role", async (req) =>
+		authenticated(req, async (tx, a) => {
+			const selected = z.strictObject({ role }).parse(req.body).role;
+			const [r] =
+				await tx`update sessions set role=${selected} where token_hash=${token(req)} and exists(select from user_roles where user_id=${a.id} and role=${selected}) returning role`;
+			if (!r) throw new Denied();
+			return { ok: true };
+		}),
+	);
+	api.post("/api/logout", async (req, res) => {
+		const { all } = z.strictObject({ all: z.boolean() }).parse(req.body);
+		await authenticated(req, async (tx, a) => {
+			await tx`delete from sessions where token_hash=${token(req)} or (${all} and user_id=${a.id})`;
+		});
+		res.clearCookie(key, options);
+		return { ok: true };
+	});
+	api.get("/api/me", async (req) =>
+		authenticated(req, async (tx, a) => {
+			const enabled = await active(tx, a.id, a.neighborhood);
+			const roles = await tx`select role from user_roles where user_id=${a.id}`;
+			const memberships =
+				await tx`select neighborhood,status from neighborhood_memberships where user_id=${a.id}`;
+			const children =
+				enabled && a.role === "GUARDIAN" && a.adult_verified
+					? await tx`select p.*,l.designated,u.alias,array(select guardian from guardian_links where child=p.child and guardian<>l.guardian) as others from guardian_links l join guardian_policies p using(child) join users u on u.id=l.child where l.guardian=${a.id}`
+					: [];
+			const workers =
+				enabled && a.role === "HOMEOWNER"
+					? await tx`select alias from visible_workers where neighborhood=${a.neighborhood}`
+					: [];
+			const requests =
+				enabled && a.role === "ADMIN"
+					? await tx`select id,applicant,neighborhood from verification_requests where status='pending' and neighborhood in (select neighborhood from neighborhood_memberships where user_id=${a.id} and status='active')`
+					: [];
+			const members =
+				enabled && a.role === "ADMIN"
+					? await tx`select user_id,neighborhood from neighborhood_memberships where status='active' and user_id<>${a.id} and neighborhood in (select neighborhood from neighborhood_memberships where user_id=${a.id} and status='active')`
+					: [];
+			return {
+				id: a.id,
+				role: a.role,
+				enabled,
+				roles,
+				memberships,
+				children,
+				workers,
+				requests,
+				members,
+			};
+		}),
+	);
+	api.post(
+		"/api/command",
+		{ config: { rateLimit: { max: 40, timeWindow: "1 minute" } } },
+		async (req, res) => {
+			const b = command.parse(req.body);
+			const requestId = z.uuid().parse(req.headers["idempotency-key"]);
+			const result = await authenticated(req, async (tx, a) => {
+				const [receipt] =
+					await tx`insert into identity_receipts(actor,request_id) values(${a.id},${requestId}) on conflict do nothing returning request_id`;
+				if (!receipt) throw new Denied("DUPLICATE_COMMAND", 409);
+				return apply(tx, a, b);
+			});
+			if (result.error) res.code(403);
+			return result;
+		},
+	);
+	return api;
+}

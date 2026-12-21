@@ -139,3 +139,19 @@ test("mock ledger conserves cents for every disposition", () => {
 		postings("settlement", "example", "fictional", 5000, 5001),
 	);
 });
+
+import {
+	StripeProvider,
+	MockPaymentProvider,
+} from "../packages/providers/index.ts";
+test("payment adapters default to simulation and refuse live execution", async () => {
+	const request = { id: "test", cents: 5000, kind: "capture" as const };
+	assert.deepEqual(await new MockPaymentProvider().execute(request), {
+		success: true,
+		cents: 5000,
+	});
+	await assert.rejects(
+		new StripeProvider().execute(request),
+		/FEATURE_LOCKED_BY_DEPLOYMENT/,
+	);
+});

@@ -1,3 +1,4 @@
+import { enqueue, journal } from "./finance-data.ts";
 import type { JobCommand } from "../../packages/contracts/jobs.ts";
 import { State as S } from "../../packages/domain/index.ts";
 import { catalog } from "../../packages/domain/catalog.ts";
@@ -17,6 +18,7 @@ import {
 	audit,
 	stop,
 	protectJobs,
+	release,
 	type Tx,
 } from "./job-data.ts";
 
@@ -29,9 +31,10 @@ export async function runJob(
 	tx: Tx,
 	a: Actor,
 	b: JobCommand,
-	key: string,
+	_key: string,
 	demo: boolean,
 	simulation: { now: () => Date; safe: () => boolean },
+	confirmed?: string,
 ) {
 	check(await active(tx, a.id, a.neighborhood));
 	if (b.action === "post") {
@@ -48,16 +51,21 @@ export async function runJob(
 		check(link);
 		const amount = await balance(tx, b.child);
 		check(amount > 0, "INSUFFICIENT_BALANCE", 409);
-		await book(
+		const operation = await enqueue(
 			tx,
-			"withdrawal",
-			`withdraw:${a.id}:${key}`,
+			"transfer",
+			a.id,
 			b.child,
 			amount,
 			null,
 		);
+		await tx`insert into withdrawal_reservations(operation,worker,cents) values(${operation},${b.child},${amount})`;
+		await journal(tx, "reserve", `reserve:${operation}`, null, operation, {
+			[`WORKER_PAYABLE:${b.child}`]: amount,
+			[`PENDING_WITHDRAWALS:${b.child}`]: -amount,
+		});
 		await audit(tx, a, b.child, b.action);
-		return { withdrawn: amount };
+		return { operation, withdrawn: amount };
 	}
 	const j = await load(tx, b.id);
 	const { owner, worker, approver, admin, party, invited, contact } =
@@ -66,7 +74,7 @@ export async function runJob(
 	const id = j.id;
 	const action = b.action;
 	const terminal = [S.Paid, S.Canceled, S.Refunded].includes(j.state);
-	await audit(tx, a, id, action);
+	if (action !== "pay" || confirmed) await audit(tx, a, id, action);
 	if (action === "report" || action === "block") {
 		check(party && j.worker);
 		await tx`insert into reports(id,job,reporter,reason,evidence)
@@ -124,7 +132,7 @@ export async function runJob(
 			"INVALID_STATE",
 			409,
 		);
-		await stop(tx, j, a, action);
+		await stop(tx, j, a, action, simulation.now());
 		return { ok: true };
 	}
 	if (b.action === "invite") {
@@ -151,31 +159,33 @@ export async function runJob(
 		await save(tx, j, remaining.length ? S.Requested : next(j, action));
 	} else if (b.action === "settle" || action === "release") {
 		check(j.worker && j.payment === "CAPTURED");
-		const settle = b.action === "settle";
-		check(settle ? admin : owner && contact);
-		const award = settle ? b.award : j.cents;
+		if (b.action !== "settle") {
+			check(owner && contact);
+			await release(tx, j);
+			return { ok: true };
+		}
+		check(admin);
+		const award = b.award;
 		check(award <= j.cents, "INVALID_AWARD", 422);
-		const state = next(j, settle ? (award ? "award" : "refund") : "release");
-		if (settle)
-			await tx`insert into dispute_settlements values(${id},${a.id},${award},${b.reason},now())`;
-		await book(
-			tx,
-			settle ? "settlement" : "release",
-			`result:${id}`,
-			j.worker,
-			j.cents,
-			id,
-			award,
-		);
+		const state = next(j, award ? "award" : "refund");
+		await tx`insert into dispute_settlements values(${id},${a.id},${award},${b.reason},now())`;
+		await book(tx, "settlement", `result:${id}`, j.worker, j.cents, id, award);
 		j.payment = award ? "RELEASED" : "REFUNDED";
 		await save(tx, j, state);
 	} else if (action === "finish") {
 		check(worker);
-		await save(tx, j, next(j, action));
+		await save(tx, j, next(j, action), simulation.now());
 	} else {
 		check(j.worker && contact && (owner || worker || approver));
 		const start = action === "start" || action === "simulateStart";
 		if (b.action === "offer") {
+			check(
+				!(
+					await tx`select from payment_attempts where job=${j.id} and kind='capture' and status in ('pending','unknown')`
+				).length,
+				"PAYMENT_PENDING",
+				409,
+			);
 			check(
 				j.payment !== "CAPTURED" || j.cents === b.cents,
 				"PRICE_LOCKED",
@@ -256,7 +266,30 @@ export async function runJob(
 			check(approved(votes), "APPROVAL_REQUIRED", 409);
 			if (action === "pay") {
 				check(owner && j.payment === "UNFUNDED");
-				await book(tx, "capture", `capture:${id}`, j.worker, j.cents, id);
+				check(j.state === S.Awaiting, "INVALID_STATE", 409);
+				const [valid] =
+					await tx`select 1 from jobs where id=${id} and least(funding_deadline,(service_date+make_time(hour,0,0)) at time zone 'America/Denver')>${simulation.now().toISOString()}`;
+				check(valid, "FUNDING_EXPIRED", 409);
+				if (!confirmed) {
+					check(
+						!(
+							await tx`select from payment_attempts where job=${id} and kind='capture' and status in ('pending','unknown','succeeded')`
+						).length,
+						"PAYMENT_PENDING",
+						409,
+					);
+					return {
+						operation: await enqueue(
+							tx,
+							"capture",
+							a.id,
+							j.worker,
+							j.cents,
+							id,
+						),
+					};
+				}
+				await book(tx, "capture", confirmed, j.worker, j.cents, id);
 				j.payment = "CAPTURED";
 				await save(tx, j, next(j, action));
 			} else {

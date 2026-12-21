@@ -50,3 +50,12 @@ The preview remains private until you select **Post job**. Use fresh fictional d
 Use **Simulate scheduled start** as Worker for an immediate demo, finish and confirm as Homeowner. The worker earns $45. A designated guardian can simulate withdrawal. Separate posted jobs can demonstrate cancellation before start or dispute after start. For a partial settlement enter a $20 gross award as Admin. All amounts are fictional.
 
 Read the [Sprint 3 contract](docs/contracts/sprint-3.md) for the state, privacy, ledger, evidence and retry rules.
+
+## Sprint 5 financial simulation
+
+Stop development processes before applying migrations with `pnpm run setup`, then restart with `pnpm dev`. Use only fictional accounts. The [Sprint 5 contract](docs/contracts/sprint-5.md) covers changes to the [Sprint 4 intervention rules](docs/contracts/sprint-4.md).
+
+1. Follow the one-off simulation above. Expand **Payment activity** to inspect the capture and subsequent refund attempts.
+2. After release, use the designated guardian's simulated withdrawal. The reserved balance drops immediately. The worker records bank payout separately from the connected transfer.
+3. In a separate admin session, expand **Financial review** to inspect callback counts and differences. Simulate a chargeback on a completed capture, verify that earnings stay unchanged, reverse the chargeback and acknowledge the review.
+4. Run `pnpm test:integration` to exercise accelerated confirmation and dispute timing without changing the machine clock.

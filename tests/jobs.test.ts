@@ -176,6 +176,7 @@ async function fixture(t: TestContext) {
 		negotiate,
 		offer,
 		advance,
+		now: () => now,
 		hazard: (value: boolean) => {
 			safe = !value;
 		},
@@ -738,4 +739,282 @@ test("revoked guardian loses history and suspended participants lose their sessi
 	assert.equal((await f.me(worker)).error, "AUTH_REQUIRED");
 	await f.ok(f.post(admin, "safety", { action: "resume", user: child }));
 	assert.equal((await f.me(worker)).error, "AUTH_REQUIRED");
+});
+
+import { FakeClock } from "../packages/test-support/index.ts";
+import {
+	callback,
+	processAttempt,
+	recoverPayments,
+} from "../apps/api/payments.ts";
+import { runDeadlines } from "../apps/api/deadlines.ts";
+import { reconcile } from "../apps/api/reconciliation.ts";
+import { enqueue } from "../apps/api/finance-data.ts";
+import { runJob } from "../apps/api/job-command.ts";
+const hour = 3600000;
+type F = Awaited<ReturnType<typeof fixture>>;
+async function completion(f: F) {
+	await f.schedule();
+	await f.advance();
+	await f.act(worker, "start");
+	await f.act(worker, "finish");
+	const clock = new FakeClock();
+	clock.advance(+f.now() - +clock.now());
+	return clock;
+}
+async function agreed(f: F) {
+	await f.negotiate();
+	await f.act(worker, "offer", f.offer);
+	await f.act(guardian, "agree");
+	await f.act(owner, "agree");
+	return (await f.ref()).id;
+}
+async function reserve(f: F) {
+	const result = await f.db.begin((tx) =>
+		runJob(
+			tx,
+			{
+				id: "demo-GUARDIAN",
+				role: guardian,
+				adult_verified: true,
+				neighborhood: "Solterra Demo",
+			},
+			{ action: "withdraw", child },
+			crypto.randomUUID(),
+			true,
+			{ now: f.now, safe: () => true },
+		),
+	);
+	assert.ok("operation" in result && result.operation);
+	return result.operation;
+}
+test("5 and 26: recover committed payment without publication and dedupe repeated callbacks", async (t) => {
+	const f = await fixture(t);
+	const job = await agreed(f);
+	const id = await f.db.begin((tx) =>
+		enqueue(tx, "capture", "demo-HOMEOWNER", child, 5000, job),
+	);
+	assert.equal((await f.card()).payment, "UNFUNDED");
+	assert.equal(
+		(await f.db`select delivered_at from outbox_events where id=${id}`)[0]
+			.delivered_at,
+		null,
+	);
+	await Promise.all([
+		recoverPayments(f.db, new Date()),
+		recoverPayments(f.db, new Date()),
+	]);
+	await Promise.all(
+		[`mock:${id}`, "alternate", "alternate"].map((event) =>
+			callback(f.db, id, event, new Date()),
+		),
+	);
+	assert.equal(
+		(await f.db`select from ledger_transactions where kind='capture'`).length,
+		1,
+	);
+	assert.equal((await f.db`select from webhook_receipts`).length, 2);
+	assert.equal((await f.card()).state, "Scheduled");
+});
+test("8: held transfer protects funds across timeout, failure restores balance", async (t) => {
+	const f = await fixture(t);
+	await completion(f);
+	await f.act(owner, "release");
+	const id = await reserve(f);
+	assert.equal((await f.me(worker)).work.available, 0);
+	await processAttempt(f.db, id, f.now(), {
+		async execute() {
+			throw Error("timeout");
+		},
+	});
+	assert.equal(
+		(await f.post(guardian, "jobs", { action: "withdraw", child })).statusCode,
+		409,
+	);
+	await f.db`insert into mock_results(operation,cents,success) values(${id},4500,false)`;
+	await recoverPayments(f.db, f.now());
+	assert.equal((await f.me(worker)).work.available, 4500);
+	assert.equal(
+		(await f.db`select status from withdrawal_reservations`)[0].status,
+		"released",
+	);
+});
+test("bank payout fails independently after successful transfer", async (t) => {
+	const f = await fixture(t);
+	await completion(f);
+	await f.act(owner, "release");
+	const id = await reserve(f);
+	await processAttempt(f.db, id, f.now());
+	const [bank] = await f.db`select id from payment_attempts where parent=${id}`;
+	await processAttempt(f.db, bank.id, f.now(), {
+		async execute(op) {
+			return { success: false, cents: op.cents };
+		},
+	});
+	assert.equal((await f.me(worker)).work.available, 0);
+	assert.equal((await f.me(admin)).finance.queue[0].reason, "Failed payout");
+});
+test("9: exactly 48 hours releases once under concurrent runners", async (t) => {
+	const f = await fixture(t);
+	const clock = await completion(f);
+	clock.advance(48 * hour - 1);
+	await runDeadlines(f.db, clock.now);
+	assert.equal((await f.card()).state, "Confirm completion");
+	clock.advance(1);
+	await Promise.all([
+		runDeadlines(f.db, clock.now),
+		runDeadlines(f.db, clock.now),
+	]);
+	assert.equal((await f.card()).earned, 4500);
+	assert.notEqual((await f.cmd(owner, "dispute")).statusCode, 200);
+});
+test("9: dispute races scheduled release, only one effect commits", async (t) => {
+	const f = await fixture(t);
+	const clock = await completion(f);
+	clock.advance(48 * hour);
+	const ref = await f.ref();
+	const [res] = await Promise.all([
+		f.post(owner, "jobs", { ...ref, action: "dispute" }),
+		runDeadlines(f.db, clock.now),
+	]);
+	const won = res.statusCode === 200;
+	assert.equal((await f.card()).state, won ? "Disputed" : "Paid");
+	assert.equal(
+		(await f.db`select from ledger_transactions where kind='release'`).length,
+		won ? 0 : 1,
+	);
+	assert.equal((await f.db`select from disputes`).length, won ? 1 : 0);
+});
+test("dispute reminders at 24/48 hours and 72-hour escalation never auto-settle", async (t) => {
+	const f = await fixture(t);
+	const clock = await completion(f);
+	await f.act(guardian, "dispute");
+	for (const n of [1, 2, 3]) {
+		clock.advance(24 * hour);
+		await runDeadlines(f.db, clock.now);
+		await runDeadlines(f.db, clock.now);
+		assert.equal(
+			(
+				await f.db`select from notification_deliveries where topic like 'Dispute review%'`
+			).length,
+			n,
+		);
+		assert.equal((await f.card()).state, "Disputed");
+	}
+	assert.equal(
+		(await f.me(admin)).finance.queue[0].reason,
+		"Dispute SLA overdue",
+	);
+	await f.act(admin, "settle", { award: 2000, reason: "Partial work" });
+	await recoverPayments(f.db, clock.now());
+	await reconcile(f.db);
+	assert.equal(
+		(
+			await f.db`select cents from payment_attempts where kind='refund' and status='succeeded'`
+		)[0].cents,
+		3000,
+	);
+});
+test("unfunded deadline cancels and a late provider success is fully returned", async (t) => {
+	const f = await fixture(t);
+	const job = await agreed(f);
+	const id = await f.db.begin((tx) =>
+		enqueue(tx, "capture", "demo-HOMEOWNER", child, 5000, job),
+	);
+	await f.db`update jobs set funding_deadline=now()-interval '1 second' where id=${job}`;
+	await runDeadlines(f.db, () => new Date());
+	assert.equal((await f.card()).state, "Canceled");
+	await recoverPayments(f.db, new Date());
+	await recoverPayments(f.db, new Date());
+	assert.equal(
+		(
+			await f.db`select from payment_attempts where parent=${id} and kind='refund' and status='succeeded'`
+		).length,
+		1,
+	);
+	assert.equal((await f.card()).payment, "UNFUNDED");
+});
+test("hazard cancels before work without commission", async (t) => {
+	const f = await fixture(t);
+	await f.schedule();
+	await runDeadlines(f.db, f.now, () => true);
+	await recoverPayments(f.db, f.now());
+	assert.equal((await f.card()).refund, 5000);
+	assert.equal((await f.card()).fee, 0);
+	assert.equal((await f.me(owner)).finance.attempts[0].status, "succeeded");
+});
+test("post-completion chargeback protects earnings, reversals link to both originals", async (t) => {
+	const f = await fixture(t);
+	await completion(f);
+	await f.act(owner, "release");
+	const id = (await f.me(admin)).finance.attempts[0].id;
+	assert.equal(
+		(await f.post(owner, "finance", { action: "chargeback", id })).statusCode,
+		403,
+	);
+	await f.ok(f.post(admin, "finance", { action: "chargeback", id }));
+	assert.equal((await f.me(worker)).work.available, 4500);
+	assert.equal(
+		(
+			await f.db`select cents from ledger_entries where account='PLATFORM_LOSS'`
+		)[0].cents,
+		5000,
+	);
+	await f.ok(f.post(admin, "finance", { action: "reverse", id }));
+	assert.equal(
+		(await f.db`select from ledger_transactions where reverses is not null`)
+			.length,
+		2,
+	);
+	assert.equal(
+		(
+			await f.db`select from ledger_entries group by account having account='PLATFORM_LOSS' and sum(cents)<>0`
+		).length,
+		0,
+	);
+	assert.equal((await f.me(worker)).work.available, 4500);
+});
+
+test("reconciliation identifies a missing refund request once without editing history", async (t) => {
+	const f = await fixture(t);
+	await f.schedule();
+	const job = (await f.ref()).id;
+	await f.db.begin(async (tx) => {
+		const [h] =
+			await tx`insert into ledger_transactions(id,operation,job,kind) values(gen_random_uuid(),'fixture',${job},'refund') returning id`;
+		await tx`insert into ledger_entries values(${h.id},'PENDING_REFUNDS',-5000),(${h.id},${`JOB_PAYMENT_LIABILITY:${job}`},5000)`;
+	});
+	await reconcile(f.db);
+	await reconcile(f.db);
+	assert.deepEqual(
+		(await f.me(admin)).finance.queue.map((r: { reason: string }) => r.reason),
+		["Refund request discrepancy"],
+	);
+	assert.deepEqual((await f.me(owner)).finance.queue, []);
+});
+test("failed capture allows retry and processor fees stay separate", async (t) => {
+	const f = await fixture(t);
+	const job = await agreed(f);
+	const request = () =>
+		f.db.begin((tx) =>
+			enqueue(tx, "capture", "demo-HOMEOWNER", child, 5000, job),
+		);
+	await processAttempt(f.db, await request(), f.now(), {
+		async execute(op) {
+			return { success: false, cents: op.cents };
+		},
+	});
+	assert.equal((await f.card()).payment, "UNFUNDED");
+	await processAttempt(f.db, await request(), f.now(), {
+		async execute(op) {
+			return { success: true, cents: op.cents, processorFee: 55 };
+		},
+	});
+	assert.equal((await f.card()).payment, "CAPTURED");
+	assert.equal(
+		(
+			await f.db`select cents from ledger_entries where account='PROCESSOR_FEES'`
+		)[0].cents,
+		55,
+	);
 });

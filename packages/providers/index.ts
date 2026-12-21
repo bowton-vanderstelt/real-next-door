@@ -1,7 +1,12 @@
+import { MockPaymentProvider, type PaymentProvider } from "./payments.ts";
+export {
+	type PaymentProvider,
+	MockPaymentProvider,
+	StripeProvider,
+} from "./payments.ts";
 export interface Provider<I, O> {
 	simulate(input: I): Promise<O>;
 }
-export type PaymentProvider = Provider<{ cents: number }, "simulated">;
 export type WeatherProvider = Provider<Date, { snowMm: number }>;
 export type NotificationProvider = Provider<string, boolean>;
 export type StorageProvider = Provider<Uint8Array, string>;
@@ -11,11 +16,7 @@ export const mocks: {
 	notification: NotificationProvider;
 	storage: StorageProvider;
 } = {
-	payment: {
-		async simulate() {
-			return "simulated";
-		},
-	},
+	payment: new MockPaymentProvider(),
 	weather: {
 		async simulate() {
 			return { snowMm: 0 };

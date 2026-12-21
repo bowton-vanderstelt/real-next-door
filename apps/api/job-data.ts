@@ -1,3 +1,4 @@
+import { enqueue, journal } from "./finance-data.ts";
 import type postgres from "postgres";
 import { randomUUID } from "node:crypto";
 import { postings, type Movement } from "../../packages/domain/ledger.ts";
@@ -40,9 +41,9 @@ export async function load(tx: Tx, id: string) {
 	check(j, "NOT_FOUND", 404);
 	return j;
 }
-export async function save(tx: Tx, j: Job, state: S) {
+export async function save(tx: Tx, j: Job, state: S, now = new Date()) {
 	const [saved] =
-		await tx`update jobs set version=version+1,state=${state},worker=${j.worker},revision=${j.revision},service_date=${j.date},hour=${j.hour},cents=${j.cents},payment=${j.payment},finished_at=case when ${state}::text='Confirm completion' then now() else finished_at end where id=${j.id} and version=${j.version} returning version`;
+		await tx`update jobs set version=version+1,state=${state},worker=${j.worker},revision=${j.revision},service_date=${j.date},hour=${j.hour},cents=${j.cents},payment=${j.payment},finished_at=case when ${state}::text='Confirm completion' then ${now.toISOString()}::timestamptz else finished_at end where id=${j.id} and version=${j.version} returning version`;
 	check(saved, "JOB_VERSION_CONFLICT", 409);
 }
 export async function audit(tx: Tx, a: Actor, id: string, action: string) {
@@ -50,7 +51,7 @@ export async function audit(tx: Tx, a: Actor, id: string, action: string) {
 }
 export async function balance(tx: Tx, worker: string) {
 	const [row] =
-		await tx`select -coalesce(sum(cents),0) as amount from ledger_entries where account=${`worker:${worker}`}`;
+		await tx`select -coalesce(sum(cents),0) as amount from ledger_entries where account in (${`worker:${worker}`},${`WORKER_PAYABLE:${worker}`})`;
 	return Number(row.amount);
 }
 export async function book(
@@ -62,14 +63,21 @@ export async function book(
 	job: string | null,
 	award = 0,
 ) {
-	const header = randomUUID();
-	await tx`insert into ledger_transactions(id,operation,job,kind) values(${header},${operation},${job},${kind})`;
-	for (const [account, amount] of Object.entries(
-		postings(kind, job, worker, cents, award),
-	)) {
-		if (amount)
-			await tx`insert into ledger_entries values(${header},${account},${amount})`;
+	const entries = postings(kind, job, worker, cents, award);
+	let provider = kind === "capture" || kind === "withdrawal" ? operation : null;
+	const refund = -(entries.PENDING_REFUNDS ?? 0);
+	if (job && refund > 0) {
+		const [source] = await tx`select owner_id from jobs where id=${job}`;
+		provider = await enqueue(
+			tx,
+			"refund",
+			source.owner_id,
+			worker,
+			refund,
+			job,
+		);
 	}
+	await journal(tx, kind, operation, job, provider, entries);
 }
 export async function options(tx: Tx, j: Job, atStart = false) {
 	const [clock] =
@@ -125,9 +133,15 @@ export async function authority(tx: Tx, a: Actor, j: Job) {
 		contact: !!visible && !j.frozen,
 	};
 }
-export async function stop(tx: Tx, j: Job, a: Actor, reason: string) {
+export async function stop(
+	tx: Tx,
+	j: Job,
+	a: Actor,
+	reason: string,
+	now = new Date(),
+) {
 	if ([S.Working, S.Confirm].includes(j.state)) {
-		await tx`insert into disputes(job,actor,reason) values(${j.id},${a.id},${reason})`;
+		await tx`insert into disputes(job,actor,reason,opened_at,deadline) values(${j.id},${a.id},${reason},${now.toISOString()},${now.toISOString()}::timestamptz+interval '72 hours')`;
 		await save(tx, j, next(j, "dispute"));
 	} else if (![S.Paid, S.Refunded, S.Canceled, S.Disputed].includes(j.state)) {
 		if (j.payment === "CAPTURED") {
@@ -188,4 +202,12 @@ export async function expireHolds(tx: Tx, now: Date) {
 		await stop(tx, j, system, "Consent hold expired");
 		await audit(tx, system, j.id, "hold-expired");
 	}
+}
+
+export async function release(tx: Tx, j: Job) {
+	check(j.worker && j.payment === "CAPTURED");
+	const state = next(j, "release");
+	await book(tx, "release", `result:${j.id}`, j.worker, j.cents, j.id, j.cents);
+	j.payment = "RELEASED";
+	await save(tx, j, state);
 }

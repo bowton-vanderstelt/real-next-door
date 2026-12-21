@@ -44,7 +44,7 @@ export async function runJob(
 	if (b.action === "withdraw") {
 		check(a.role === "GUARDIAN" && a.adult_verified);
 		const [link] =
-			await tx`select * from guardian_links where guardian=${a.id} and child=${b.child} and designated for update`;
+			await tx`select * from guardian_links where guardian=${a.id} and child=${b.child} and designated and not exists(select from guardian_policies where child=${b.child} and paused) for update`;
 		check(link);
 		const amount = await balance(tx, b.child);
 		check(amount > 0, "INSUFFICIENT_BALANCE", 409);
@@ -70,9 +70,10 @@ export async function runJob(
 	if (action === "report" || action === "block") {
 		check(party && j.worker);
 		await tx`insert into reports(id,job,reporter,reason,evidence)
- select ${randomUUID()},${id},${a.id},${action},jsonb_build_object('job',to_jsonb(jobs),'messages',(select jsonb_agg(m order by seq) from job_messages m where job=${id}),'terms',(select jsonb_agg(t) from job_terms t where job=${id})) from jobs where jobs.id=${id}`;
+ select ${randomUUID()},${id},${a.id},${b.action === "report" ? (b.reason ?? action) : action},jsonb_build_object('job',to_jsonb(jobs),'messages',(select jsonb_agg(m order by seq) from job_messages m where job=${id}),'terms',(select jsonb_agg(t) from job_terms t where job=${id})) from jobs where jobs.id=${id}`;
 		if (action === "block") {
 			await tx`insert into blocks values(${owner ? j.owner_id : j.worker},${owner ? j.worker : j.owner_id}) on conflict do nothing`;
+			await tx`insert into block_owners values(${owner ? j.owner_id : j.worker},${owner ? j.worker : j.owner_id},${a.id}) on conflict do nothing`;
 			const affected =
 				await tx`select id from jobs where owner_id=${j.owner_id} and worker=${j.worker} order by id for update`;
 			for (const row of affected) {
@@ -237,7 +238,7 @@ export async function runJob(
 					subscription: null,
 					weather: null,
 				};
-				await tx`insert into job_terms values(${id},${j.revision},${j.owner_id},${j.worker},${g.guardian},${j.cents},${JSON.stringify(snapshot)})`;
+				await tx`insert into job_terms values(${id},${j.revision},${j.owner_id},${j.worker},${g.guardian},${j.cents},${JSON.stringify(snapshot)}::text::jsonb)`;
 			} else check(j.state === S.Negotiating && j.revision > 0);
 			const [vote] =
 				await tx`insert into job_votes select job,revision,${a.role},${a.id} from job_terms where job=${id} and revision=${j.revision} and guardian=${g.guardian} on conflict do nothing returning voter`;

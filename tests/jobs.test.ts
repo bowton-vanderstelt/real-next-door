@@ -1,3 +1,6 @@
+import { expireHolds } from "../apps/api/job-data.ts";
+import { deliver } from "../packages/db/alerts.ts";
+import { drain } from "../packages/db/index.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import postgres from "postgres";
@@ -520,4 +523,219 @@ test("prepayment replay and stale references do not change balances", async (t) 
 		(await f.db`select from ledger_transactions where kind='capture'`).length,
 		1,
 	);
+});
+
+const child = "demo-WORKER";
+const revoke = { action: "consent", grant: false, child, version: 2 };
+test("10: revoked invitations and proposals cannot be revived", async (t) => {
+	const f = await fixture(t);
+	await f.link();
+	await f.grant();
+	await f.create();
+	await f.invite();
+	await f.ok(f.post(guardian, "command", revoke));
+	assert.equal((await f.card()).state, "Posted");
+	assert.deepEqual((await f.me(owner)).workers, []);
+	assert.equal((await f.cmd(worker, "accept")).statusCode, 403);
+});
+test("11: a frozen prepayment expires once at service time, reporting stays open", async (t) => {
+	const f = await fixture(t);
+	await f.schedule();
+	await f.ok(f.post(guardian, "command", revoke));
+	assert.equal((await f.card()).frozen, true);
+	assert.deepEqual((await f.card()).messages, []);
+	await f.act(worker, "report");
+	const later = new Date(Date.now() + 14 * 86400000);
+	await Promise.all(
+		[1, 2].map(() => f.db.begin((tx) => expireHolds(tx, later))),
+	);
+	assert.equal(Number((await f.card()).refund), 5000);
+	assert.equal(Number((await f.card()).fee), 0);
+});
+test("11: financial access survives revocation", async (t) => {
+	const f = await fixture(t);
+	await f.schedule();
+	await f.advance();
+	await f.act(worker, "start");
+	await f.act(worker, "finish");
+	await f.act(owner, "release");
+	await f.ok(f.post(guardian, "command", revoke));
+	assert.equal(
+		(await f.ok(f.post(guardian, "jobs", { action: "withdraw", child })))
+			.withdrawn,
+		4500,
+	);
+});
+test("12: quiet delivery, replay, private inbox, preferences and suppression", async (t) => {
+	const f = await fixture(t);
+	await f.schedule();
+	const quiet = new Date(Date.now() + 86400000);
+	quiet.setUTCHours(8, 0, 0, 0);
+	assert.equal(
+		(
+			await f.db`select from outbox_events where jsonb_typeof(payload)<>'object'`
+		).length,
+		0,
+	);
+	await drain(f.db, quiet);
+	await deliver(f.db, quiet);
+	assert.equal((await f.me(worker)).hub.alerts.length, 0);
+	assert.ok(
+		(await f.db`select from notification_deliveries where status='quiet'`)
+			.length,
+	);
+	const day = new Date(+quiet + 10 * 3600000);
+	await Promise.all([deliver(f.db, day), deliver(f.db, day)]);
+	const alerts = (await f.me(worker)).hub.alerts;
+	assert.ok(alerts.length > 0);
+	assert.doesNotMatch(
+		JSON.stringify(alerts),
+		/address|Solterra|ready to help|worker/i,
+	);
+	const event = alerts[0].event_id;
+	await f.ok(f.post(worker, "safety", { action: "read", event }));
+	assert.equal(
+		(await f.post(admin, "safety", { action: "read", event })).statusCode,
+		403,
+	);
+	await f.db`update notification_deliveries set status='pending' where event_id=${event}`;
+	await deliver(f.db, new Date(+day + 120000));
+	assert.equal((await f.me(worker)).hub.alerts.length, alerts.length);
+	await f.ok(
+		f.post(worker, "safety", { action: "preferences", enabled: false }),
+	);
+	await f.ok(f.post(guardian, "command", revoke));
+	assert.ok(
+		!(await f.me(worker)).hub.alerts.some(
+			(n: { topic: string }) => n.topic === "Conversation updated",
+		),
+	);
+});
+test("13: free text requires independent review and current authority, receipts require access", async (t) => {
+	const f = await fixture(t);
+	await f.negotiate();
+	const job = (await f.ref()).id;
+	const request = { action: "submit", job, body: "Thanks for checking" };
+	assert.equal((await f.post(owner, "safety", request)).statusCode, 403);
+	await f.db`insert into feature_flags values('free_text',true)`;
+	await f.ok(f.post(owner, "safety", request));
+	assert.deepEqual((await f.card()).messages, []);
+	const submission = (await f.card(admin)).pendingText[0].id;
+	const decision = { action: "reviewText", job, submission, approve: true };
+	assert.equal((await f.post(guardian, "safety", decision)).statusCode, 403);
+	await f.ok(f.post(admin, "safety", decision));
+	const [message] = (await f.card(worker)).messages;
+	assert.equal(message.preset, request.body);
+	const receipt = { action: "receipt", job, seq: String(message.seq) };
+	await f.ok(f.post(guardian, "safety", receipt));
+	assert.equal((await f.card()).messages[0].readers, 1);
+	await f.ok(f.post(owner, "safety", request));
+	const pending = (await f.card(admin)).pendingText[0].id;
+	await f.act(worker, "block");
+	assert.equal(
+		(await f.post(admin, "safety", { ...decision, submission: pending }))
+			.statusCode,
+		403,
+	);
+	assert.equal((await f.post(guardian, "safety", receipt)).statusCode, 403);
+	const block = (await f.me(worker)).hub.blocks[0];
+	assert.equal(
+		(await f.post(owner, "safety", { action: "unblock", ...block })).statusCode,
+		403,
+	);
+	await f.ok(f.post(worker, "safety", { action: "unblock", ...block }));
+	assert.equal((await f.me(worker)).hub.blocks.length, 0);
+});
+test("authority challenge requires evidence review and fresh consent", async (t) => {
+	const f = await fixture(t);
+	await f.negotiate();
+	await f.ok(
+		f.post(guardian, "safety", { action: "challenge", child, version: 2 }),
+	);
+	assert.equal((await f.card()).state, "Canceled");
+	const grant = { ...revoke, grant: true, version: 3 };
+	assert.equal((await f.post(guardian, "command", grant)).statusCode, 403);
+	const [record] = (await f.me(admin)).hub.cases;
+	assert.ok(record.evidence.length);
+	await f.ok(
+		f.post(admin, "safety", {
+			action: "verifyAuthority",
+			child,
+			caseId: record.id,
+			confirmed: true,
+		}),
+	);
+	assert.deepEqual((await f.me(owner)).workers, []);
+	await f.ok(f.post(guardian, "command", { ...grant, version: 4 }));
+	assert.equal((await f.me(guardian)).children[0].history.length, 5);
+});
+test("guardian approval limits restrict discovery and job choices", async (t) => {
+	const f = await fixture(t);
+	await f.link();
+	await f.grant();
+	await f.create();
+	const limits = {
+		action: "limits",
+		child,
+		version: 2,
+		categories: ["leaves"],
+		maxPrice: 4000,
+		capacity: 1,
+		start: 19,
+		end: 8,
+		local: true,
+	};
+	await f.ok(f.post(guardian, "safety", limits));
+	assert.deepEqual((await f.card()).choices, []);
+	assert.equal((await f.post(guardian, "safety", limits)).statusCode, 409);
+	await f.ok(
+		f.post(guardian, "safety", { ...limits, version: 3, categories: [] }),
+	);
+	assert.deepEqual((await f.me(owner)).workers, []);
+});
+
+test("inbox insertion failure is retried once after recovery", async (t) => {
+	const f = await fixture(t);
+	await f.link();
+	await f.grant();
+	const day = new Date(Date.now() + 86400000);
+	day.setUTCHours(18, 0, 0, 0);
+	await drain(f.db, day);
+	await f.db`alter table notifications add constraint simulate_failure check(false)`;
+	await deliver(f.db, day);
+	assert.ok(
+		(await f.db`select from notification_deliveries where status='failed'`)
+			.length,
+	);
+	await f.db`alter table notifications drop constraint simulate_failure`;
+	await deliver(f.db, new Date(+day + 61000));
+	assert.ok(
+		(
+			await f.db`select from notification_deliveries where attempts=2 and status='delivered'`
+		).length,
+	);
+});
+test("revoked guardian loses history and suspended participants lose their sessions", async (t) => {
+	const f = await fixture(t);
+	await f.schedule();
+	await f.ok(
+		f.post(guardian, "command", {
+			action: "unlink",
+			child,
+			guardian: "demo-GUARDIAN",
+			version: 2,
+		}),
+	);
+	assert.equal(await f.card(guardian), undefined);
+	assert.deepEqual((await f.me(guardian)).children, []);
+	await f.ok(
+		f.post(admin, "command", {
+			action: "suspend",
+			user: child,
+			neighborhood: "Solterra Demo",
+		}),
+	);
+	assert.equal((await f.me(worker)).error, "AUTH_REQUIRED");
+	await f.ok(f.post(admin, "safety", { action: "resume", user: child }));
+	assert.equal((await f.me(worker)).error, "AUTH_REQUIRED");
 });

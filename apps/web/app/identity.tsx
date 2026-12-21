@@ -1,14 +1,17 @@
 "use client";
+import { io } from "socket.io-client";
+import { Hub, Controls, type HubData, type Limits } from "./hub";
 import { Jobs, type Work } from "./jobs";
 import { Board, type Listing } from "./board";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 type Profile = {
 	id: string;
 	role: string;
 	enabled: boolean;
 	roles: { role: string }[];
 	memberships: { neighborhood: string; status: string }[];
-	children: {
+	hub: HubData | null;
+	children: (Limits & {
 		child: string;
 		alias: string;
 		version: number;
@@ -17,21 +20,31 @@ type Profile = {
 		consent: boolean;
 		weekly_hours: number;
 		curfew_hour: number;
-	}[];
+	})[];
 	listing: Listing | null;
 	work: Work | null;
 	requests: { id: string; applicant: string; neighborhood: string }[];
 	members: { user_id: string; neighborhood: string }[];
 };
 const roles = ["Worker", "Guardian", "Homeowner", "Admin"];
-export function Identity({ demo }: { demo: boolean }) {
+export function Identity({
+	demo,
+	apiPort,
+}: {
+	demo: boolean;
+	apiPort: number;
+}) {
 	const [me, setMe] = useState<Profile | null>(null);
 	const [code, setCode] = useState("");
 	const [notice, setNotice] = useState("");
 	const [busy, setBusy] = useState(false);
+	const epoch = useRef(0);
+	const [live, setLive] = useState(false);
 	const refresh = useCallback(async () => {
+		const request = ++epoch.current;
 		const res = await fetch("/api/me", { cache: "no-store" });
-		setMe(res.ok ? await res.json() : null);
+		const profile = res.ok ? await res.json() : null;
+		if (request === epoch.current) setMe(profile);
 	}, []);
 	useEffect(() => {
 		const update = () => refresh().catch(() => setMe(null));
@@ -43,6 +56,38 @@ export function Identity({ demo }: { demo: boolean }) {
 			window.removeEventListener("focus", update);
 		};
 	}, [refresh, me?.role]);
+	const identity = `${me?.id}-${me?.role}`;
+	useEffect(() => {
+		if (!me?.enabled || !identity) return;
+		const socket = io(
+			location.hostname === "localhost"
+				? `http://localhost:${apiPort}`
+				: location.origin,
+			{ transports: ["websocket"] },
+		);
+		const update = () => refresh().catch(() => setMe(null));
+		socket.on("connect", () => {
+			setLive(true);
+			update();
+		});
+		socket.on("refresh", update);
+		socket.on("revoked", () => {
+			setLive(false);
+			setMe(null);
+			update();
+		});
+		socket.on("disconnect", () => {
+			setLive(false);
+			setMe(null);
+			update();
+		});
+		return () => {
+			socket.removeAllListeners();
+			socket.disconnect();
+			setLive(false);
+		};
+	}, [identity, me?.enabled, refresh, apiPort]);
+	const safety = (data: object) => post("safety", data);
 	async function post(path: string, data: object) {
 		setBusy(true);
 		setNotice("");
@@ -68,7 +113,8 @@ export function Identity({ demo }: { demo: boolean }) {
 				setNotice(
 					body.withdrawn ? "Simulated withdrawal complete." : "Job updated.",
 				);
-			else if (path === "command") setNotice("Changes saved.");
+			else if (path === "command" || path === "safety")
+				setNotice("Changes saved.");
 			await refresh();
 		} catch {
 			setMe(null);
@@ -144,6 +190,12 @@ export function Identity({ demo }: { demo: boolean }) {
 						<h2>
 							{me.id} · {me.role}
 						</h2>
+						<p data-testid="live">
+							{live ? "Live updates connected" : "Checking for updates"}
+						</p>
+						{me.hub && (
+							<Hub data={me.hub} send={safety} admin={me.role === "ADMIN"} />
+						)}
 						{me.memberships.map((m) => (
 							<p key={m.neighborhood}>
 								{m.neighborhood} · {m.status}
@@ -183,11 +235,13 @@ export function Identity({ demo }: { demo: boolean }) {
 								)}
 								{me.role === "GUARDIAN" && (
 									<>
+										<h2>Guardian hub</h2>
 										{me.children.map((c) => {
 											const target = { child: c.child, version: c.version };
 											return (
 												<article key={c.child}>
 													<h3>{c.alias}</h3>
+													<Controls child={c} send={safety} />
 													<p>
 														{c.designated
 															? "Designated approver"
@@ -293,18 +347,28 @@ export function Identity({ demo }: { demo: boolean }) {
 												</article>
 											);
 										})}
-										{!me.children.length && (
+										<details open={!me.children.length}>
+											<summary>Link a fictional child</summary>
 											<form
 												onSubmit={(e) => {
 													e.preventDefault();
 													send({
 														action: "link",
-														child: "demo-WORKER",
+														child: new FormData(e.currentTarget).get("child"),
 														confirmed: true,
 														code: new FormData(e.currentTarget).get("code"),
 													});
 												}}
 											>
+												<label>
+													Fictional child account
+													<input
+														required
+														name="child"
+														defaultValue="demo-WORKER"
+														maxLength={64}
+													/>
+												</label>
 												<label>
 													Link code
 													<input
@@ -316,16 +380,18 @@ export function Identity({ demo }: { demo: boolean }) {
 												</label>
 												<label>
 													<input required type="checkbox" /> I confirm I am
-													linking Fictional WORKER (demo-WORKER).
+													linking the fictional child listed above.
 												</label>
 												<button type="submit">Link child</button>
 											</form>
-										)}
+										</details>
 									</>
 								)}
 								{me.work && (
 									<Jobs
 										work={me.work}
+										safety={safety}
+										text={!!me.hub?.freeText}
 										demo={demo}
 										send={(data) => post("jobs", data)}
 									/>

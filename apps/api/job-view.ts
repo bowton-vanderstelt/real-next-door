@@ -37,7 +37,16 @@ export async function dashboard(tx: Tx, a: Actor) {
 		const reports = admin
 			? await tx`select r.id,r.reason from reports r left join moderation_actions m on m.report=r.id where job=${j.id} and m.report is null`
 			: [];
-		if (admin && !reports.length && j.state !== S.Disputed) continue;
+		const pendingText = admin
+			? await tx`select q.id,q.role,q.body from text_queue q left join text_decisions d on d.submission=q.id where job=${j.id} and d.submission is null order by submitted_at`
+			: [];
+		if (
+			admin &&
+			!pendingText.length &&
+			!reports.length &&
+			j.state !== S.Disputed
+		)
+			continue;
 		const pending =
 			owner && open
 				? await tx`select worker from job_invitations where job=${j.id} and status='pending'`
@@ -51,7 +60,7 @@ export async function dashboard(tx: Tx, a: Actor) {
 			await tx`select 1 from moderation_actions m join reports r on r.id=m.report where r.job=${j.id} and m.hide`;
 		const messages =
 			admin || (party && contact && !hidden.length)
-				? await tx`select seq,role,preset from job_messages where job=${j.id} order by seq`
+				? await tx`select seq,role,preset,(select count(*)::int from thread_reads r where r.job=m.job and r.seq>=m.seq and reader<>m.sender) as readers from job_messages m where job=${j.id} order by seq`
 				: [];
 		const votes =
 			await tx`select role from job_votes where job=${j.id} and revision=${j.revision} order by role`;
@@ -74,6 +83,9 @@ export async function dashboard(tx: Tx, a: Actor) {
 			neighborhood,
 		} = j;
 		cards.push({
+			frozen: j.frozen,
+			pendingText,
+			child: guardian ? j.worker : null,
 			id,
 			skill,
 			date,

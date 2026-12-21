@@ -1,10 +1,31 @@
 "use client";
+import { explain, type Rule } from "../../../packages/domain/weather";
 import { useState } from "react";
 import { catalog, type Skill } from "../../../packages/domain/catalog";
 import { addDays } from "../../../packages/domain/recurrence";
 
 type Candidate = { candidate: string; alias: string };
+type Evidence = {
+	rule: Rule;
+	reading: { value: number; station: string } | null;
+	confirmed: boolean;
+};
+type Evaluation = { id: number; outcome: string; evidence: Evidence };
+function Reading({ e }: { e: Evidence }) {
+	return (
+		<p>
+			{explain(e.rule)} ·{" "}
+			{e.reading
+				? `${e.reading.station} measured ${e.reading.value}`
+				: e.confirmed
+					? "Homeowner confirmed"
+					: "Incomplete station coverage"}
+		</p>
+	);
+}
 type Plan = {
+	weather?: Rule;
+	latest?: Evaluation;
 	id: string;
 	revision: number;
 	owner: boolean;
@@ -30,10 +51,12 @@ type Plan = {
 	}[];
 };
 export type Calendar = {
+	history: Evaluation[];
 	choices: Candidate[];
 	list: Plan[];
 	broadcast: boolean;
 	offers: {
+		weather?: Evidence;
 		alias: string;
 		id: string;
 		day: string;
@@ -53,16 +76,19 @@ const money = (n: number) =>
 		n / 100,
 	);
 export function Recurring({
+	demo,
 	data,
 	role,
 	saturday,
 	send,
 }: {
 	data: Calendar;
+	demo: boolean;
 	role: string;
 	saturday?: string;
 	send: (b: object) => Promise<void>;
 }) {
+	const [metric, setMetric] = useState("snowfall");
 	const [edit, setEdit] = useState<Plan>();
 	const [expanded, setExpanded] = useState(false);
 	const options = data.choices.map((w) => (
@@ -81,6 +107,51 @@ export function Recurring({
 				One-hour weekend visits · Denver time · Simulated prepayment per
 				accepted visit
 			</p>
+			{demo && role === "ADMIN" && (
+				<fieldset>
+					<legend>Storm simulator · fictional station</legend>
+					<label>
+						Replay metric
+						<select value={metric} onChange={(e) => setMetric(e.target.value)}>
+							{[
+								"snowfall",
+								"rainfall",
+								"gust",
+								"minimumTemperature",
+								"snowDepth",
+							].map((m) => (
+								<option key={m}>{m}</option>
+							))}
+						</select>
+					</label>
+					{Object.entries({
+						missing: "Missing hour",
+						exact: "Replay 12 hours",
+						correctDown: "Correct below threshold",
+						correctUp: "Correct above threshold",
+						continuous: "Extend to 30 hours",
+						correctPeak: "Revise peak",
+						dry: "Six dry hours",
+						next: "Next episode",
+						danger: "Mark unsafe",
+						safe: "Clear hazard",
+					}).map(([scenario, label]) => (
+						<button
+							key={scenario}
+							type="button"
+							onClick={() => send({ action: "storm", metric, scenario })}
+						>
+							{label}
+						</button>
+					))}
+					{data.history.map((row) => (
+						<article key={row.id}>
+							<strong>{row.outcome}</strong>
+							<Reading e={row.evidence} />
+						</article>
+					))}
+				</fieldset>
+			)}
 			{role === "ADMIN" && (
 				<button type="button" onClick={() => send({ action: "backupFixture" })}>
 					Prepare fictional backup
@@ -100,6 +171,15 @@ export function Recurring({
 								...(edit
 									? { action: "edit", id: edit.id, revision: edit.revision }
 									: { action: "create" }),
+								weather: f.get("metric")
+									? {
+											metric: f.get("metric"),
+											threshold: Number(f.get("threshold")),
+											operator: f.get("operator"),
+											hours: Number(f.get("window")),
+											cooldown: Number(f.get("cooldown")),
+										}
+									: undefined,
 								primary: f.get("primary"),
 								backup: f.get("backup") || null,
 								skill: f.get("skill"),
@@ -160,6 +240,64 @@ export function Recurring({
 										</option>
 									))}
 								</select>
+							</label>
+							<label>
+								Weather trigger instead of calendar repeat
+								<select
+									name="metric"
+									defaultValue={edit?.weather?.metric ?? ""}
+								>
+									<option value="">Calendar only</option>
+									{[
+										"snowfall",
+										"rainfall",
+										"gust",
+										"minimumTemperature",
+										"snowDepth",
+									].map((m) => (
+										<option key={m}>{m}</option>
+									))}
+								</select>
+							</label>
+							<label>
+								Comparison
+								<select name="operator" defaultValue={edit?.weather?.operator}>
+									<option value="GTE">At least (≥)</option>
+									<option value="GT">More than (&gt;)</option>
+								</select>
+							</label>
+							<label>
+								Threshold (inches, mph or °F)
+								<input
+									type="number"
+									name="threshold"
+									step="any"
+									min="0.001"
+									defaultValue={edit?.weather?.threshold ?? 3}
+									required
+								/>
+							</label>
+							<label>
+								Window hours
+								<input
+									type="number"
+									name="window"
+									min="1"
+									max="12"
+									defaultValue={edit?.weather?.hours ?? 12}
+									required
+								/>
+							</label>
+							<label>
+								Cooldown hours
+								<input
+									type="number"
+									name="cooldown"
+									min="0"
+									max="720"
+									defaultValue={edit?.weather?.cooldown ?? 0}
+									required
+								/>
 							</label>
 							<label>
 								Repeat
@@ -258,7 +396,8 @@ export function Recurring({
 				return (
 					<article key={p.id}>
 						<h3>
-							{catalog[p.skill].label} · {p.cadence} · {p.status}
+							{catalog[p.skill].label} · {p.weather ? "Weather" : p.cadence} ·{" "}
+							{p.status}
 						</h3>
 						<p>
 							{p.first} through {p.last} at {p.hour}:00 · {money(p.cents)} per
@@ -268,6 +407,38 @@ export function Recurring({
 							{p.broadcast ? "Neighborhood fallback allowed" : "No broadcast"} ·
 							Exceptions {p.exceptions.join(", ") || "none"}
 						</p>
+						{p.weather && (
+							<>
+								<p>
+									{explain(p.weather)} · {p.weather.cooldown}h cooldown · One
+									visit per episode after a six-hour dry reset
+								</p>
+								{p.latest && (
+									<>
+										<strong>{p.latest.outcome}</strong>
+										<Reading e={p.latest.evidence} />
+									</>
+								)}
+								{p.owner && p.status === "ACTIVE" && (
+									<button
+										type="button"
+										onClick={() =>
+											send({
+												...ref,
+												action: "trigger",
+												confirmed:
+													p.latest?.outcome ===
+													"Homeowner confirmation required",
+											})
+										}
+									>
+										{p.latest?.outcome === "Homeowner confirmation required"
+											? "I confirm the threshold was met locally"
+											: "Check current episode"}
+									</button>
+								)}
+							</>
+						)}
 						{p.team.map((w) => (
 							<p key={w.candidate}>
 								{w.backup ? "Backup" : "Primary"} · {w.alias}{" "}
@@ -337,6 +508,7 @@ export function Recurring({
 								timeZone: "America/Denver",
 							})}
 						</p>
+						{o.weather && <Reading e={o.weather} />}
 						{o.conflict && <p>Capacity conflict</p>}
 						{!o.approved && <p>Waiting for fresh guardian approval</p>}
 						{o.authorize && respond("authorize", "Authorize visit")}

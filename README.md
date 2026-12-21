@@ -29,7 +29,7 @@ pnpm build
 
 Integration uses a fresh database created and dropped by the local Postgres role. Browser tests start dev if needed and scan with axe. Set CHROMIUM_PATH to use installed Chromium. CI uses its own marked service. No provider keys required.
 
-Use pnpm demo:reset to replace mutable fixture data in the marked local database. Audit history persists. pnpm demo:storm and pnpm demo:advance-time are guarded stubs. See [deployment limits](docs/contracts/feature-flags.md) and the [weather decision](docs/contracts/weather-feasibility.md).
+Use pnpm demo:reset to replace mutable fixture data in the marked local database. Audit history persists. pnpm demo:storm replays fictional station readings. pnpm demo:advance-time remains a guarded stub. See [deployment limits](docs/contracts/feature-flags.md) and the [weather decision](docs/contracts/weather-feasibility.md).
 
 ## Sprint 1 identity simulation
 
@@ -68,3 +68,14 @@ Stop the dev processes and run `pnpm run setup` before restarting with `pnpm dev
 2. As homeowner open Recurring service. Choose a primary and optionally a distinct backup. Try weekly leaf raking on Saturday at 10 for $50 with a $200 monthly cap. Proposing records homeowner approval. Each named worker and their designated guardian must approve the same revision.
 3. Pause, skip the next visit, then resume. Decline a primary offer to see the backup offer. Accept as backup and wait for the worker process to confirm simulated funding. Propose another series for the same time to see conflict handling. Selecting the payment attention option instead holds the visit until the homeowner uses the payment link or the funding window closes.
 4. Offers appear during eligible Denver hours. For a reproducible local walkthrough outside those hours, start with `VISIT_TEST_DAYTIME=true pnpm dev` on the marked nonproduction demo database. This pins offer time to 10 on weekends or 16 on weekdays. Funding and job clocks still advance normally. Restart without this setting to exercise expiration. The neighborhood broadcast flag defaults off.
+
+## Sprint 7 · Replay a weather visit
+
+Run `pnpm run setup` to migrate before starting the app. Use the same fictional accounts, guardian link and Denver working hours described above. The [Sprint 7 contracts](docs/contracts/sprint-7.md) explain eligibility, evidence and the simulation boundary.
+
+1. As homeowner, open Recurring service and choose a primary worker, an approved outdoor service and an available weekend hour. Select snowfall under Weather trigger. Leave the threshold at 3 inches, the comparison at “At least” and the window at 12 hours. Use a fresh session for each role. Approve the proposal as the worker and their designated guardian.
+2. As admin, open Recurring service → Storm simulator. Replay 12 hours to deliver twelve quarter-inch increments. Alternatively, run `pnpm demo:storm` for Solterra Demo. Replaying the same batch preserves observation IDs. “More than” requires another increment above 3 inches in the window.
+3. Inspect both inboxes and the offer explanation. Before acceptance try correcting below the threshold, then above. Accept and wait for simulated capture. Extend to 30 hours and revise the peak. Review the owner and admin notices and verify the job still has its original price. Mark unsafe to prevent a start, then clear the hazard.
+4. Six dry hours end the episode. Next episode starts a different visit if the season, cooldown, approved hours and capacity permit it. For the missing-hour scenario start with a fresh fixture or a different metric. The homeowner must attest actual conditions or wait for a complete measurement window. Check current episode never bypasses a measured result.
+
+The replay uses a fixed 48-hour historical fixture per metric anchored at the first run. Use the marked local demo reset only when ready to replace all demo state. There is no external weather fetch or live billing.

@@ -1365,3 +1365,167 @@ test("recurring overnight quiet-hour change defers primary then respects backup 
 	await runSchedule(f.db, f.now());
 	assert.equal((await f.offers("late")).length, 1);
 });
+
+import { replay } from "../apps/api/weather.ts";
+import type { Scenario } from "../packages/providers/weather.ts";
+import type { Rule } from "../packages/domain/weather.ts";
+const weather: Rule = {
+	metric: "snowfall",
+	hours: 12,
+	threshold: 3,
+	operator: "GTE",
+	cooldown: 0,
+};
+async function weatherFixture(t: TestContext) {
+	const f = await recurringFixture(t);
+	const play = (scenario: Scenario | "danger" | "safe") =>
+		f.db.begin(async (tx) => {
+			await tx`select pg_advisory_xact_lock(71003)`;
+			await replay(tx, "Solterra Demo", "snowfall", scenario, {
+				now: f.now(),
+				safe: true,
+			});
+		});
+	return { ...f, play };
+}
+test("weather 16–20, 25–26: polls, correction withdrawal, freeze and crash recovery", async (t) => {
+	const f = await weatherFixture(t),
+		db = f.db;
+	await f.createPlan({ weather });
+	for (let i = 0; i < 4; i++) await f.play("exact");
+	assert.equal((await db`select from weather_observations`).length, 12);
+	const [offer] = await f.offers();
+	await f.play("correctDown");
+	assert.equal((await f.take(offer.id)).statusCode, 409);
+	await f.play("correctUp");
+	await f.ok(f.take((await f.offers())[0].id));
+	await f.play("continuous");
+	await f.play("correctPeak");
+	assert.equal((await db`select from recurring_occurrences`).length, 1);
+	assert.equal(
+		(
+			await db`select from weather_evaluations where outcome='Correction after acceptance'`
+		).length,
+		1,
+	);
+	assert.equal(
+		(
+			await db`select from outbox_events where kind='finance.request' and delivered_at is null`
+		).length,
+		1,
+	);
+	await recoverPayments(db, f.now());
+	const [job] =
+		await db`select j.*,snapshot from jobs j join job_terms t on j.id=t.job`;
+	assert.equal(job.state, "Scheduled");
+	assert.equal(job.snapshot.weather.reading.value, 3.75);
+	assert.equal(job.cents, 5000);
+	await f.play("danger");
+	f.setNow(instant(f.first, 10));
+	assert.match(
+		(
+			await f.post(worker, "jobs", {
+				action: "start",
+				id: job.id,
+				revision: 1,
+				version: 2,
+			})
+		).body,
+		/UNSAFE_WEATHER/,
+	);
+	await f.play("safe");
+	await f.ok(
+		f.post(worker, "jobs", {
+			action: "start",
+			id: job.id,
+			revision: 1,
+			version: 2,
+		}),
+	);
+});
+test("weather 17–18: strict operator and scoped manual confirmation never bypass reliable data", async (t) => {
+	const f = await weatherFixture(t);
+	const ref = await f.createPlan({ weather: { ...weather, operator: "GT" } });
+	await f.play("exact");
+	await f.ok(f.send(owner, { ...ref, action: "trigger", confirmed: true }));
+	assert.equal((await f.offers()).length, 0);
+	await f.play("correctUp");
+	assert.equal((await f.offers()).length, 1);
+});
+test("weather missing interval requires homeowner confirmation and manual retries share identity", async (t) => {
+	const f = await weatherFixture(t);
+	const ref = await f.createPlan({ weather });
+	await f.play("missing");
+	assert.equal((await f.offers()).length, 0);
+	const trigger = { ...ref, action: "trigger", confirmed: true };
+	assert.equal((await f.send(worker, trigger)).statusCode, 403);
+	await f.ok(f.send(owner, trigger));
+	await f.ok(f.send(owner, trigger));
+	assert.equal((await f.offers()).length, 1);
+});
+test("weather 20–24: dry reset, overnight fallback, stale primary and shared monthly limit", async (t) => {
+	const f = await weatherFixture(t);
+	await f.candidate("alternate");
+	await f.createPlan(
+		{ weather, last: addDays(f.first, 7), cap: 5000 },
+		"alternate",
+	);
+	f.setNow(instant(f.today, 2));
+	await f.play("continuous");
+	assert.equal((await f.offers()).length, 0);
+	assert.equal(
+		(await f.db`select from dispatch_offers where response_deadline_at is null`)
+			.length,
+		1,
+	);
+	f.setNow(instant(f.today, 10));
+	await runSchedule(f.db, f.now());
+	const primary = (await f.offers())[0].id;
+	await f.ok(f.send(worker, { action: "decline", offer: primary }));
+	const backup = (await f.offers("alternate"))[0].id;
+	assert.equal((await f.take(primary)).statusCode, 409);
+	await f.ok(f.take(backup, "alternate"));
+	await f.play("dry");
+	await f.play("next");
+	assert.match(
+		(await f.take((await f.offers())[0].id)).body,
+		/MONTHLY_CAP_EXCEEDED/,
+	);
+	assert.equal((await f.db`select from weather_episodes`).length, 2);
+});
+test("weather 23: exactly three of five independent service slots can claim one storm", async (t) => {
+	const f = await weatherFixture(t);
+	await f.db`update guardian_policies set storm_capacity=3 where child='demo-WORKER'`;
+	for (const [offset, hour] of [
+		[0, 10],
+		[0, 12],
+		[0, 14],
+		[7, 10],
+		[7, 12],
+	]) {
+		const first = addDays(f.first, offset);
+		await f.createPlan({ weather, hour, first, last: first });
+	}
+	await f.play("exact");
+	const offers = await f.offers();
+	assert.equal(offers.length, 5);
+	const answers = await Promise.all(offers.map((o) => f.take(o.id)));
+	assert.equal(answers.filter((r) => r.statusCode === 200).length, 3);
+	assert.equal(
+		(await f.db`select from worker_reservations where episode is not null`)
+			.length,
+		3,
+	);
+	assert.equal((await f.db`select from spending_reservations`).length, 3);
+});
+test("weather replay refuses nonadmin and unmarked DB, late fill completes coverage", async (t) => {
+	const f = await weatherFixture(t);
+	const command = { action: "storm", scenario: "exact" };
+	assert.equal((await f.send(owner, command)).statusCode, 403);
+	assert.notEqual((await f.send(admin, command)).statusCode, 200);
+	await f.createPlan({ weather });
+	await f.play("missing");
+	assert.equal((await f.offers()).length, 0);
+	await f.play("exact");
+	assert.equal((await f.offers()).length, 1);
+});

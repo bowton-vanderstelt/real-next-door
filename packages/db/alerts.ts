@@ -1,11 +1,11 @@
 import type postgres from "postgres";
 
 // A crash before commit leaves both the delivery and inbox ready for replay.
-export async function deliver(db: postgres.Sql, now: Date) {
+export async function deliver(db: postgres.Sql, now: Date, visitTime = now) {
 	return db.begin(async (tx) => {
 		await tx`select pg_advisory_xact_lock(71003)`;
 		const batch =
-			await tx`select d.*,extract(hour from ${now.toISOString()}::timestamptz at time zone 'America/Denver') as hour,
+			await tx`select d.*,extract(hour from (case when e.kind='visit.changed' then ${visitTime.toISOString()}::timestamptz else ${now.toISOString()}::timestamptz end) at time zone 'America/Denver') as hour,
  coalesce(g.quiet_start,20) as evening,coalesce(g.quiet_end,7) as morning,
  p.event_id is not null and coalesce(pref.enabled,true) as allowed
  from notification_deliveries d join outbox_events e on e.id=d.event_id and e.delivered_at is not null

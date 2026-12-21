@@ -1,3 +1,4 @@
+import { Identity } from "./identity";
 export const dynamic = "force-dynamic";
 export default async function Page() {
 	const data = await fetch(
@@ -13,12 +14,17 @@ export default async function Page() {
 				<strong>BowTon Jobs</strong>
 				<span>Simulation</span>
 			</header>
+			<Identity
+				demo={["development", "test", "demo"].includes(
+					process.env.APP_ENV ?? "",
+				)}
+			/>
 			<section>
 				<p>Service health</p>
-				<h1>
+				<h2>
 					<i data-ok={ok} />
 					API {ok ? "healthy" : "unavailable"}
-				</h1>
+				</h2>
 				<p>
 					{ok
 						? "The web app can reach the local API."

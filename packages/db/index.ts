@@ -1,3 +1,4 @@
+import { seedIdentity } from "./identity.ts";
 import { readFileSync } from "node:fs";
 import type postgres from "postgres";
 import { drizzle } from "drizzle-orm/postgres-js";
@@ -21,16 +22,21 @@ export async function localOnly(tx: Tx) {
 export async function migrate(tx: Tx) {
 	await tx`select pg_advisory_xact_lock(71001)`;
 	await tx`create table if not exists migrations(name text primary key)`;
-	const file = "0001_foundation.sql";
-	if (!(await tx`select name from migrations where name=${file}`).length) {
-		await tx.unsafe(readFileSync(new URL(file, import.meta.url), "utf8"));
-		await tx`insert into migrations values(${file})`;
+	for (const file of [
+		"0001_foundation.sql",
+		"0002_identity.sql",
+		"0003_identity_receipts.sql",
+	]) {
+		if (!(await tx`select name from migrations where name=${file}`).length) {
+			await tx.unsafe(readFileSync(new URL(file, import.meta.url), "utf8"));
+			await tx`insert into migrations values(${file})`;
+		}
 	}
 }
 export async function seed(tx: Tx, reset = false) {
 	if (reset) {
 		await localOnly(tx);
-		await tx`truncate user_roles,users,neighborhoods,feature_flags,outbox_events`;
+		await tx`truncate identity_receipts,sessions,neighborhood_memberships,verification_requests,guardian_codes,guardian_links,guardian_policies,user_roles,users,neighborhoods,feature_flags,outbox_events`;
 	}
 	await tx`insert into neighborhoods(id,boundary) values ('Solterra Demo',st_makeenvelope(0,0,1,1,4326)),('Maple Grove Demo',st_makeenvelope(1,0,2,1,4326)) on conflict do nothing`;
 	for (const role of fixtures) {
@@ -38,6 +44,7 @@ export async function seed(tx: Tx, reset = false) {
 		await tx`insert into users values(${id},${`Fictional ${role}`},'Solterra Demo') on conflict do nothing`;
 		await tx`insert into user_roles values(${id},${role}) on conflict do nothing`;
 	}
+	await seedIdentity(tx);
 	await tx`insert into outbox_events(id,kind,due_at) values('foundation','demo.seed',to_timestamp(0)) on conflict do nothing`;
 }
 export async function drain(client: postgres.Sql, now: Date) {
@@ -50,7 +57,10 @@ export async function drain(client: postgres.Sql, now: Date) {
 			.limit(100)
 			.for("update", { skipLocked: true });
 		for (const row of rows) {
-			if (row.kind !== "demo.seed") throw Error("Unknown outbox event");
+			if (
+				!["demo.seed", "identity.changed", "consent.revoked"].includes(row.kind)
+			)
+				throw Error("Unknown outbox event");
 			await tx.execute(
 				statement`insert into audit_logs values(${row.id},${row.kind},${now.toISOString()}) on conflict do nothing`,
 			);

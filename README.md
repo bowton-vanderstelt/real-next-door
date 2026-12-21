@@ -30,3 +30,9 @@ pnpm build
 Integration uses a fresh database created and dropped by the local Postgres role. Browser tests start dev if needed and scan with axe. Set CHROMIUM_PATH to use installed Chromium. CI uses its own marked service. No provider keys required.
 
 Use pnpm demo:reset to replace mutable fixture data in the marked local database. Audit history persists. pnpm demo:storm and pnpm demo:advance-time are guarded stubs. See [deployment limits](docs/contracts/feature-flags.md) and the [weather decision](docs/contracts/weather-feasibility.md).
+
+## Sprint 1 identity simulation
+
+Use http://localhost:3000 in local development. Choose Worker and create a link code. Switch to Guardian, enter the code, confirm the fictional child and grant consent. Open Homeowner in a separate browser profile to check visibility before and after revocation. The Homeowner account also has the Guardian role for testing additional links. Admin can review requests for the second synthetic polygon and suspend memberships.
+
+For password login use demo-WORKER with fictional-worker, demo-GUARDIAN with fictional-guardian, demo-HOMEOWNER with fictional-homeowner or demo-ADMIN with fictional-admin. These public demo fixtures are disabled in production. Never reuse their passwords. See the [Sprint 1 contract](docs/contracts/sprint-1.md).

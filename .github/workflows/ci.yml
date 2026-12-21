@@ -1,7 +1,7 @@
-name: Foundation
+name: Identity and foundation
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/sprint-0-foundation]
   push:
     branches: ['feat/**']
 permissions:
@@ -27,8 +27,8 @@ jobs:
           --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d bowton_demo"
           --health-interval 3s --health-timeout 3s --health-retries 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
       - run: npm install -g pnpm@11.25.0

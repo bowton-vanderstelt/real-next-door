@@ -1,0 +1,18 @@
+name: bowton
+services:
+  db:
+    image: postgis/postgis:16-3.5-alpine
+    environment:
+      POSTGRES_PASSWORD: fictional
+      POSTGRES_DB: bowton_demo
+      TZ: America/Denver
+    ports: ["127.0.0.1:55432:5432"]
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "bowton_demo"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  data:

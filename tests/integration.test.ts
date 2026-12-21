@@ -210,6 +210,10 @@ test("guardian code safety, consent races and scoped verification", async (t) =>
 	assert.equal((await link(code)).statusCode, 403);
 	await sql`update users set adult_verified=true where id='demo-GUARDIAN'`;
 	assert.equal((await link(code)).statusCode, 200);
+	// Secondary guardian and the unrelated homeowner must be distinct people.
+	await sql`insert into user_roles values('demo-ADMIN','HOMEOWNER')`;
+	const unrelated = await session("ADMIN");
+	await post("role", { role: "HOMEOWNER" }, unrelated);
 	const other = await session("HOMEOWNER");
 	await post("role", { role: "GUARDIAN" }, other);
 	assert.equal((await link(code, other)).statusCode, 403);
@@ -221,7 +225,8 @@ test("guardian code safety, consent races and scoped verification", async (t) =>
 		cmd(guardian, consent),
 	]);
 	assert.deepEqual(results.map((r) => r.statusCode).sort(), [200, 409]);
-	assert.deepEqual((await get(owner)).json().workers, [
+	assert.deepEqual((await get(owner)).json().workers, []);
+	assert.deepEqual((await get(unrelated)).json().workers, [
 		{ alias: "Fictional WORKER" },
 	]);
 	assert.equal(
@@ -229,6 +234,7 @@ test("guardian code safety, consent races and scoped verification", async (t) =>
 		200,
 	);
 	assert.deepEqual((await get(owner)).json().workers, []);
+	assert.deepEqual((await get(unrelated)).json().workers, []);
 	assert.equal((await sql`select * from guardian_consent_history`).length, 4);
 	await assert.rejects(
 		sql`delete from guardian_consent_history`,
@@ -290,4 +296,132 @@ test("guardian code safety, consent races and scoped verification", async (t) =>
 		200,
 	);
 	assert.equal((await get(worker)).statusCode, 401);
+});
+
+test("catalog scopes matches and protects schedules under concurrent edits", async (t) => {
+	const name = database + "_catalog";
+	await admin`create database ${admin(name)}`;
+	const sql = postgres(settings.DATABASE_URL, {
+		database: name,
+		onnotice: () => {},
+	});
+	t.after(async () => {
+		await sql.end();
+		await admin`drop database ${admin(name)}`;
+	});
+	await sql.begin(async (tx) => {
+		await migrate(tx);
+		await seed(tx);
+	});
+	const api = await buildApi(sql, settings);
+	t.after(() => api.close());
+	const post = (path: string, payload: object, cookie = "") =>
+		api.inject({
+			method: "POST",
+			url: `/api/${path}`,
+			headers: { origin, cookie, "idempotency-key": crypto.randomUUID() },
+			payload,
+		});
+	const session = async (role: string) =>
+		String((await post("demo", { role })).headers["set-cookie"]).split(";")[0];
+	const owner = await session("HOMEOWNER"),
+		worker = await session("WORKER");
+	const me = async (cookie: string) =>
+		(await api.inject({ url: "/api/me", headers: { cookie } })).json();
+	const date = (await me(owner)).listing.saturday;
+	const draft = {
+		skill: "leaves",
+		date,
+		hour: 10,
+		equipment: "Hand rake",
+		indoor: false,
+	};
+	const preview = async () =>
+		(await post("board/preview", draft, owner)).json();
+	assert.equal((await post("board/preview", draft, worker)).statusCode, 403);
+	assert.equal((await post("board/preview", draft)).statusCode, 401);
+	assert.equal(
+		(await post("board/preview", { ...draft, address: "synthetic" }, owner))
+			.statusCode,
+		400,
+	);
+	assert.equal(
+		(
+			await post(
+				"board/preview",
+				{ ...draft, equipment: "Powered rake" },
+				owner,
+			)
+		).statusCode,
+		422,
+	);
+	// Isolated synthetic candidates, including one too young for the offered skill.
+	await sql`insert into users(id,alias,neighborhood,fixture) values ('mock-a','Ash','Solterra Demo',true),('mock-b','Brook','Solterra Demo',true)`;
+	for (const id of ["mock-a", "mock-b"]) {
+		await sql`insert into user_roles values(${id},'WORKER')`;
+		await sql`insert into neighborhood_memberships values(${id},'Solterra Demo','active')`;
+		await sql`insert into guardian_policies(child,consent) values(${id},true)`;
+		await sql`insert into guardian_links values(${id},'demo-GUARDIAN',true)`;
+		await sql`insert into worker_profiles(worker,age) values(${id},${id === "mock-a" ? 15 : 13})`;
+		await sql`insert into service_offerings values(${id},'sweep'),(${id},'leaves')`;
+		await sql`insert into worker_availability_slots values(${id},6,10,12)`;
+	}
+	assert.deepEqual(await preview(), {
+		neighborhood: "Solterra Demo",
+		workers: [{ alias: "Ash" }, { alias: "Brook" }],
+	});
+	assert.deepEqual(
+		(
+			await post(
+				"board/preview",
+				{ ...draft, skill: "sweep", equipment: "Broom" },
+				owner,
+			)
+		).json().workers,
+		[{ alias: "Ash" }],
+	);
+	await sql`update users set neighborhood='Maple Grove Demo' where id='mock-b'`;
+	assert.deepEqual((await preview()).workers, [{ alias: "Ash" }]);
+	await sql`update users set neighborhood='Solterra Demo' where id='mock-b'`;
+	await sql`insert into blocks values('mock-b','demo-HOMEOWNER')`;
+	assert.deepEqual((await preview()).workers, [{ alias: "Ash" }]);
+	await sql`insert into availability_exceptions values('mock-a',${date})`;
+	assert.deepEqual((await preview()).workers, []);
+	const edit = {
+		action: "schedule",
+		revision: 0,
+		slots: [{ day: 6, start: 10, end: 12 }],
+		skills: ["water", "leaves"],
+		exceptions: [date],
+	};
+	assert.equal((await post("command", edit, owner)).statusCode, 403);
+	assert.equal(
+		(await post("command", { ...edit, skills: ["sweep"] }, worker)).statusCode,
+		422,
+	);
+	assert.equal(
+		(
+			await post(
+				"command",
+				{ ...edit, slots: [{ day: 6, start: 12, end: 10 }] },
+				worker,
+			)
+		).statusCode,
+		400,
+	);
+	const results = await Promise.all([
+		post("command", edit, worker),
+		post("command", edit, worker),
+	]);
+	assert.deepEqual(results.map((r) => r.statusCode).sort(), [200, 409]);
+	const saved = (await me(worker)).listing.schedule;
+	assert.deepEqual(saved.exceptions, [date]);
+	assert.deepEqual(saved.skills, ["leaves", "water"]);
+	assert.equal(saved.revision, 1);
+	await sql`update service_categories set enabled=false where skill='water'`;
+	assert.equal(
+		(await post("command", { ...edit, revision: 1 }, worker)).statusCode,
+		422,
+	);
+	assert.equal((await me(worker)).listing.schedule.revision, 1);
 });

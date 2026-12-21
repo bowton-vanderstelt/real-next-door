@@ -26,6 +26,7 @@ export async function migrate(tx: Tx) {
 		"0001_foundation.sql",
 		"0002_identity.sql",
 		"0003_identity_receipts.sql",
+		"0004_catalog.sql",
 	]) {
 		if (!(await tx`select name from migrations where name=${file}`).length) {
 			await tx.unsafe(readFileSync(new URL(file, import.meta.url), "utf8"));
@@ -36,7 +37,7 @@ export async function migrate(tx: Tx) {
 export async function seed(tx: Tx, reset = false) {
 	if (reset) {
 		await localOnly(tx);
-		await tx`truncate identity_receipts,sessions,neighborhood_memberships,verification_requests,guardian_codes,guardian_links,guardian_policies,user_roles,users,neighborhoods,feature_flags,outbox_events`;
+		await tx`truncate blocks,availability_exceptions,worker_availability_slots,service_offerings,worker_profiles,identity_receipts,sessions,neighborhood_memberships,verification_requests,guardian_codes,guardian_links,guardian_policies,user_roles,users,neighborhoods,feature_flags,outbox_events`;
 	}
 	await tx`insert into neighborhoods(id,boundary) values ('Solterra Demo',st_makeenvelope(0,0,1,1,4326)),('Maple Grove Demo',st_makeenvelope(1,0,2,1,4326)) on conflict do nothing`;
 	for (const role of fixtures) {
@@ -45,6 +46,12 @@ export async function seed(tx: Tx, reset = false) {
 		await tx`insert into user_roles values(${id},${role}) on conflict do nothing`;
 	}
 	await seedIdentity(tx);
+	const [profile] =
+		await tx`insert into worker_profiles(worker,age) values('demo-WORKER',14) on conflict do nothing returning worker`;
+	if (profile) {
+		await tx`insert into service_offerings values ('demo-WORKER','leaves'),('demo-WORKER','water')`;
+		await tx`insert into worker_availability_slots values ('demo-WORKER',6,10,15),('demo-WORKER',0,10,12)`;
+	}
 	await tx`insert into outbox_events(id,kind,due_at) values('foundation','demo.seed',to_timestamp(0)) on conflict do nothing`;
 }
 export async function drain(client: postgres.Sql, now: Date) {
@@ -58,7 +65,12 @@ export async function drain(client: postgres.Sql, now: Date) {
 			.for("update", { skipLocked: true });
 		for (const row of rows) {
 			if (
-				!["demo.seed", "identity.changed", "consent.revoked"].includes(row.kind)
+				![
+					"catalog.changed",
+					"demo.seed",
+					"identity.changed",
+					"consent.revoked",
+				].includes(row.kind)
 			)
 				throw Error("Unknown outbox event");
 			await tx.execute(

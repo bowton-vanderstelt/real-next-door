@@ -36,3 +36,9 @@ Use pnpm demo:reset to replace mutable fixture data in the marked local database
 Use http://localhost:3000 in local development. Choose Worker and create a link code. Switch to Guardian, enter the code, confirm the fictional child and grant consent. Open Homeowner in a separate browser profile to check visibility before and after revocation. The Homeowner account also has the Guardian role for testing additional links. Admin can review requests for the second synthetic polygon and suspend memberships.
 
 For password login use demo-WORKER with fictional-worker, demo-GUARDIAN with fictional-guardian, demo-HOMEOWNER with fictional-homeowner or demo-ADMIN with fictional-admin. These public demo fixtures are disabled in production. Never reuse their passwords. See the [Sprint 1 contract](docs/contracts/sprint-1.md).
+
+## Sprint 2 catalog and preview
+
+After granting consent, choose Homeowner and open Compose a job. On the suggested Saturday, compare Water plants at 10:00 with Sweep a path at 10:00. The fictional worker qualifies for watering only. Try Rake leaves at 14:00 and 15:00 to see the end of the worker's shift. In Worker, open My services and availability to edit offerings, weekend slots and days off.
+
+Schedule changes persist. Job drafts stay private and disappear on reload. The neighborhood board uses fictional examples until job persistence is introduced. See the [Sprint 2 contract](docs/contracts/sprint-2.md).

@@ -1,4 +1,5 @@
 "use client";
+import { Board, type Listing } from "./board";
 import { useState, useEffect, useCallback } from "react";
 type Profile = {
 	id: string;
@@ -16,7 +17,7 @@ type Profile = {
 		weekly_hours: number;
 		curfew_hour: number;
 	}[];
-	workers: { alias: string }[];
+	listing: Listing | null;
 	requests: { id: string; applicant: string; neighborhood: string }[];
 	members: { user_id: string; neighborhood: string }[];
 };
@@ -35,7 +36,9 @@ export function Identity({ demo }: { demo: boolean }) {
 		update();
 		window.addEventListener("focus", update);
 		const timer =
-			me?.role === "HOMEOWNER" ? window.setInterval(update, 5000) : undefined;
+			me?.role === "HOMEOWNER" || me?.role === "WORKER"
+				? window.setInterval(update, 5000)
+				: undefined;
 		return () => {
 			window.clearInterval(timer);
 			window.removeEventListener("focus", update);
@@ -317,18 +320,13 @@ export function Identity({ demo }: { demo: boolean }) {
 										)}
 									</>
 								)}
-								{me.role === "HOMEOWNER" && (
-									<article>
-										<h3>Visible workers</h3>
-										{me.workers.length ? (
-											me.workers.map((w) => <p key={w.alias}>{w.alias}</p>)
-										) : (
-											<p>No workers visible</p>
-										)}
-										<button type="button" onClick={() => refresh()}>
-											Refresh visibility
-										</button>
-									</article>
+								{me.listing && (
+									<Board
+										key={me.id + me.role}
+										listing={me.listing}
+										owner={me.role === "HOMEOWNER"}
+										send={send}
+									/>
 								)}
 								{me.role === "ADMIN" ? (
 									<>

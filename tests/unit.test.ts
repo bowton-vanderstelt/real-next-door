@@ -1,8 +1,9 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { config } from "../packages/contracts/index.ts";
-import { fee, transitions, State } from "../packages/domain/index.ts";
-import { Runner, FakeClock } from "../packages/test-support/index.ts";
+import { fee, State, transitions } from "../packages/domain/index.ts";
+import { FakeClock, Runner } from "../packages/test-support/index.ts";
+
 test("missing-env", () => {
 	assert.throws(() => config({ APP_ENV: "test" }), /DATABASE_URL/);
 	assert.throws(
@@ -39,11 +40,12 @@ test("runner orders by due time then insertion", async () => {
 
 import {
 	allowed,
+	type Candidate,
+	type Draft,
 	eligible,
 	nextSaturday,
-	type Draft,
-	type Candidate,
 } from "../packages/domain/catalog.ts";
+
 const today = "2026-12-25";
 const job: Draft = {
 	skill: "leaves",
@@ -113,6 +115,7 @@ test("eligibility requires all gates and the complete hour", () => {
 });
 
 import { postings } from "../packages/domain/ledger.ts";
+
 test("mock ledger conserves cents for every disposition", () => {
 	for (const amount of [1, 5, 105, 2000, 5000]) {
 		for (const kind of [
@@ -141,9 +144,10 @@ test("mock ledger conserves cents for every disposition", () => {
 });
 
 import {
-	StripeProvider,
 	MockPaymentProvider,
+	StripeProvider,
 } from "../packages/providers/index.ts";
+
 test("payment adapters default to simulation and refuse live execution", async () => {
 	const request = { id: "test", cents: 5000, kind: "capture" as const };
 	assert.deepEqual(await new MockPaymentProvider().execute(request), {
@@ -157,10 +161,11 @@ test("payment adapters default to simulation and refuse live execution", async (
 });
 
 import {
+	actionableDeadline,
 	instant,
 	visits,
-	actionableDeadline,
 } from "../packages/domain/recurrence.ts";
+
 test("Denver folds use first instant and gaps advance to the next local minute", () => {
 	assert.equal(
 		instant("2026-11-01", 1, 30).toISOString(),
@@ -196,6 +201,7 @@ test("month end skips missing dates and alternating weeks cross seasons", () => 
 });
 
 import { aggregate, crosses, type Rule } from "../packages/domain/weather.ts";
+
 test("16–18: precise thresholds and complete single-station increments", () => {
 	const a = {
 		start: 0,
@@ -248,4 +254,24 @@ test("16–18: precise thresholds and complete single-station increments", () =>
 		)?.value,
 		0.3,
 	);
+});
+
+import sharp from "sharp";
+import { normalizeImage } from "../packages/providers/local.ts";
+
+test("community image validation checks real format, byte limits and metadata removal", async () => {
+	const data = await sharp({
+		create: { width: 16, height: 8, channels: 3, background: "blue" },
+	})
+		.withExif({ IFD0: { ImageDescription: "fictional location" } })
+		.jpeg()
+		.toBuffer();
+	const clean = await normalizeImage("image/jpeg", data.toString("base64"));
+	assert.ok((await sharp(data).metadata()).exif);
+	assert.equal((await sharp(clean).metadata()).exif, undefined);
+	await assert.rejects(normalizeImage("image/png", data.toString("base64")));
+	await assert.rejects(
+		normalizeImage("image/jpeg", Buffer.alloc(524289).toString("base64")),
+	);
+	await assert.rejects(normalizeImage("image/png", "YWJj"));
 });

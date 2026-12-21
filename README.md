@@ -79,3 +79,16 @@ Run `pnpm run setup` to migrate before starting the app. Use the same fictional 
 4. Six dry hours end the episode. Next episode starts a different visit if the season, cooldown, approved hours and capacity permit it. For the missing-hour scenario start with a fresh fixture or a different metric. The homeowner must attest actual conditions or wait for a complete measurement window. Check current episode never bypasses a measured result.
 
 The replay uses a fixed 48-hour historical fixture per metric anchored at the first run. Use the marked local demo reset only when ready to replace all demo state. There is no external weather fetch or live billing.
+
+## Sprint 8 neighborhood demo
+
+Use separate demo browser sessions for Admin, Worker, Guardian and Homeowner. Link the fictional worker and grant consent in the Guardian Hub. With Admin, open Neighborhood and enable feed, search and Faves. SMS is optional and starts off.
+
+1. As Worker, showcase leaves and submit a synthetic PNG for review. As Admin, inspect and approve the image only if safe.
+2. As Homeowner, search for rake, save the search, add a fave and recommend the service. As Guardian, reply and react. Report a post and use Admin to hide it. Revoke consent and check the saved search again.
+3. Subscribe to local channels, send a test alert and check Delivery history after the worker drains the outbox. The generic messages stay in the simulation. Quiet hours can defer them.
+4. Replay a storm from Recurring service. Open Neighborhood for the tracker and Weather alerts for observations and threshold evidence.
+
+The default sinks use private database storage and need no external credentials or network services. For optional loopback mirrors run
+`docker compose -f infra/docker-compose.yml --profile local up -d mailpit minio`
+and start with `LOCAL_MAILPIT=true LOCAL_MINIO=true pnpm dev` in development or demo. Inspect Mailpit on port 8025. Push endpoints are fictional UUIDs. SMS uses only local capture. Media remains behind authenticated access even after review. No production services are connected.

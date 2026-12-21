@@ -1,30 +1,35 @@
-import { recurring } from "../../packages/contracts/recurring.ts";
-import { timing } from "./dispatch.ts";
-import { change, recurringView } from "./recurring.ts";
-import { finance, review, resolve } from "./reconciliation.ts";
-import { processAttempt } from "./payments.ts";
-import { realtime } from "./realtime.ts";
-import { safety, intervene, hub } from "./safety.ts";
-import { jobCommand } from "../../packages/contracts/jobs.ts";
-import { runJob } from "./job-command.ts";
-import { protectJobs } from "./job-data.ts";
-import { dashboard } from "./job-view.ts";
-import { board, preview, saveSchedule } from "./catalog.ts";
-import { draft, schedule } from "../../packages/contracts/catalog.ts";
 import { randomBytes } from "node:crypto";
-import { verify } from "@node-rs/argon2";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
-import Fastify, { type FastifyRequest, type FastifyReply } from "fastify";
+import { verify } from "@node-rs/argon2";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type postgres from "postgres";
 import { z } from "zod";
+import { draft, schedule } from "../../packages/contracts/catalog.ts";
+import {
+	communityCommand,
+	filters,
+} from "../../packages/contracts/community.ts";
+import { command, login, role } from "../../packages/contracts/identity.ts";
 import {
 	type config,
 	health,
 	requireDemo,
 } from "../../packages/contracts/index.ts";
-import { login, role, command } from "../../packages/contracts/identity.ts";
-import { active, apply, Denied, digest, type Actor } from "./authority.ts";
+import { jobCommand } from "../../packages/contracts/jobs.ts";
+import { recurring } from "../../packages/contracts/recurring.ts";
+import { type Actor, active, apply, Denied, digest } from "./authority.ts";
+import { board, preview, saveSchedule } from "./catalog.ts";
+import { community, imageBytes, mutate, tracker } from "./community.ts";
+import { timing } from "./dispatch.ts";
+import { runJob } from "./job-command.ts";
+import { protectJobs } from "./job-data.ts";
+import { dashboard } from "./job-view.ts";
+import { processAttempt } from "./payments.ts";
+import { realtime } from "./realtime.ts";
+import { finance, resolve, review } from "./reconciliation.ts";
+import { change, recurringView } from "./recurring.ts";
+import { hub, intervene, safety } from "./safety.ts";
 
 export async function buildApi(
 	sql: postgres.Sql,
@@ -273,6 +278,37 @@ export async function buildApi(
 					!prod,
 				);
 				return { ok: true, id };
+			});
+		},
+	);
+	api.get("/api/weather", async (req) => authenticated(req, tracker));
+	api.get("/api/community", async (req) =>
+		authenticated(req, (tx, a) =>
+			community(tx, a, filters.parse(req.query), prod),
+		),
+	);
+	api.get("/api/media/:id", async (req, res) => {
+		const { id } = z.object({ id: z.uuid() }).parse(req.params);
+		const bytes = await authenticated(req, (tx, a) => imageBytes(tx, a, id));
+		return res
+			.type("image/jpeg")
+			.header("X-Content-Type-Options", "nosniff")
+			.send(bytes);
+	});
+	api.post(
+		"/api/community",
+		{
+			bodyLimit: 710000,
+			config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+		},
+		async (req) => {
+			const b = communityCommand.parse(req.body);
+			const key = z.uuid().parse(req.headers["idempotency-key"]);
+			return authenticated(req, async (tx, a) => {
+				const [receipt] =
+					await tx`insert into identity_receipts(actor,request_id) values(${a.id},${key}) on conflict do nothing returning request_id`;
+				if (!receipt) throw new Denied("DUPLICATE_COMMAND", 409);
+				return { ok: true, id: await mutate(tx, a, b, prod) };
 			});
 		},
 	);

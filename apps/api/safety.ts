@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { active, type Actor } from "./authority.ts";
+import { type Actor, active } from "./authority.ts";
 import {
+	audit,
+	authority,
 	check,
 	load,
 	protectJobs,
-	authority,
-	audit,
 	type Tx,
 } from "./job-data.ts";
 
@@ -63,7 +63,7 @@ export async function hub(tx: Tx, a: Actor) {
 		freeText: await freeText(tx),
 		enabled: pref?.enabled ?? true,
 		alerts:
-			await tx`select n.event_id,topic,n.read_at from notifications n join permitted_alerts using(event_id,recipient) where n.recipient=${a.id} order by n.created_at desc limit 50`,
+			await tx`select n.event_id,topic,n.read_at from notifications n join permitted_alerts using(event_id,recipient,channel) where n.recipient=${a.id} order by n.created_at desc limit 50`,
 		blocks:
 			await tx`select actor,target from block_owners where creator=${a.id} and (actor=${a.id} or exists(select from guardian_links where guardian=${a.id} and child=actor))`,
 		cases: admin

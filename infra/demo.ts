@@ -1,0 +1,20 @@
+import postgres from "postgres";
+import { config, requireDemo } from "../packages/contracts/index.ts";
+import { localOnly, migrate, seed } from "../packages/db/index.ts";
+const settings = config();
+const action = process.argv[2];
+requireDemo(settings, action === "preflight" ? "setup" : action);
+if (action !== "preflight") {
+	const sql = postgres(settings.DATABASE_URL, { max: 1 });
+	try {
+		await sql.begin(async (tx) => {
+			await localOnly(tx);
+			if (action === "setup") await migrate(tx);
+			if (action === "setup" || action === "reset")
+				await seed(tx, action === "reset");
+			else console.log(action, "is a Sprint 0 stub");
+		});
+	} finally {
+		await sql.end();
+	}
+}

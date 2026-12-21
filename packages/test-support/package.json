@@ -1,0 +1,5 @@
+{
+	"name": "@bowton/test-support",
+	"private": true,
+	"type": "module"
+}

@@ -1,0 +1,5 @@
+{
+	"name": "@bowton/db",
+	"private": true,
+	"type": "module"
+}

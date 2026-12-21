@@ -1,0 +1,64 @@
+import { readFileSync } from "node:fs";
+import type postgres from "postgres";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { eq, and, isNull, lte, sql as statement } from "drizzle-orm";
+import { pgTable, text, timestamp, jsonb } from "drizzle-orm/pg-core";
+import { fixtures } from "../test-support/index.ts";
+type Tx = postgres.TransactionSql;
+export const events = pgTable("outbox_events", {
+	id: text().primaryKey(),
+	kind: text().notNull(),
+	payload: jsonb().notNull().default({}),
+	dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+	deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+});
+export async function localOnly(tx: Tx) {
+	const [db] =
+		await tx`select current_database() as name,shobj_description(oid,'pg_database') as marker from pg_database where datname=current_database()`;
+	if (db.name !== "bowton_demo" || db.marker !== "bowton:local-demo")
+		throw Error("DEMO_RESET_REFUSED");
+}
+export async function migrate(tx: Tx) {
+	await tx`select pg_advisory_xact_lock(71001)`;
+	await tx`create table if not exists migrations(name text primary key)`;
+	const file = "0001_foundation.sql";
+	if (!(await tx`select name from migrations where name=${file}`).length) {
+		await tx.unsafe(readFileSync(new URL(file, import.meta.url), "utf8"));
+		await tx`insert into migrations values(${file})`;
+	}
+}
+export async function seed(tx: Tx, reset = false) {
+	if (reset) {
+		await localOnly(tx);
+		await tx`truncate user_roles,users,neighborhoods,feature_flags,outbox_events`;
+	}
+	await tx`insert into neighborhoods(id,boundary) values ('Solterra Demo',st_makeenvelope(0,0,1,1,4326)),('Maple Grove Demo',st_makeenvelope(1,0,2,1,4326)) on conflict do nothing`;
+	for (const role of fixtures) {
+		const id = `demo-${role}`;
+		await tx`insert into users values(${id},${`Fictional ${role}`},'Solterra Demo') on conflict do nothing`;
+		await tx`insert into user_roles values(${id},${role}) on conflict do nothing`;
+	}
+	await tx`insert into outbox_events(id,kind,due_at) values('foundation','demo.seed',to_timestamp(0)) on conflict do nothing`;
+}
+export async function drain(client: postgres.Sql, now: Date) {
+	return drizzle(client).transaction(async (tx) => {
+		const rows = await tx
+			.select()
+			.from(events)
+			.where(and(lte(events.dueAt, now), isNull(events.deliveredAt)))
+			.orderBy(events.dueAt, events.id)
+			.limit(100)
+			.for("update", { skipLocked: true });
+		for (const row of rows) {
+			if (row.kind !== "demo.seed") throw Error("Unknown outbox event");
+			await tx.execute(
+				statement`insert into audit_logs values(${row.id},${row.kind},${now.toISOString()}) on conflict do nothing`,
+			);
+			await tx
+				.update(events)
+				.set({ deliveredAt: now })
+				.where(eq(events.id, row.id));
+		}
+		return rows.map((r) => r.id);
+	});
+}

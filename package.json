@@ -1,0 +1,38 @@
+{
+	"name": "bowton",
+	"private": true,
+	"type": "module",
+	"packageManager": "pnpm@11.25.0",
+	"engines": {
+		"node": "24.22.3"
+	},
+	"scripts": {
+		"setup": "node --env-file-if-exists=.env infra/setup.js",
+		"dev": "node --env-file=.env infra/dev.js",
+		"test": "tsx --test tests/unit.test.ts",
+		"test:integration": "node --env-file=.env --import tsx --test tests/integration.test.ts",
+		"test:e2e": "playwright test",
+		"demo:reset": "node --env-file=.env --import tsx infra/demo.ts reset",
+		"demo:storm": "node --env-file=.env --import tsx infra/demo.ts storm",
+		"demo:advance-time": "node --env-file=.env --import tsx infra/demo.ts advance",
+		"typecheck": "tsc --noEmit",
+		"lint": "biome lint apps packages tests infra e2e",
+		"build": "pnpm --filter @bowton/web build"
+	},
+	"dependencies": {
+		"drizzle-orm": "~0.45.4",
+		"fastify": "^5.12.10",
+		"postgres": "^4.3.0",
+		"zod": "^4.6.7"
+	},
+	"devDependencies": {
+		"@axe-core/playwright": "^4.14.1",
+		"@biomejs/biome": "^2.6.11",
+		"@playwright/test": "^1.66.1",
+		"@types/node": "^24.19.5",
+		"@types/react": "^19.3.4",
+		"@types/react-dom": "^19.3.0",
+		"tsx": "^4.23.16",
+		"typescript": "^5.9.3"
+	}
+}

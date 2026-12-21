@@ -1,0 +1,5 @@
+{
+	"name": "@bowton/api",
+	"private": true,
+	"type": "module"
+}

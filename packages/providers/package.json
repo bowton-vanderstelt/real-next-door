@@ -1,0 +1,5 @@
+{
+	"name": "@bowton/providers",
+	"private": true,
+	"type": "module"
+}

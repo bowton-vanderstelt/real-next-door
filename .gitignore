@@ -1,0 +1,9 @@
+node_modules/
+.next/
+.env
+test-results/
+playwright-report/
+*.tsbuildinfo
+apps/web/next-env.d.ts
+apps/web/AGENTS.md
+apps/web/CLAUDE.md

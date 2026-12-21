@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { setTimeout as wait } from "node:timers/promises";
 import AxeBuilder from "@axe-core/playwright";
 
 test("recurring weekly service, pause, skip, approved backup and funding", async ({
@@ -7,10 +8,21 @@ test("recurring weekly service, pause, skip, approved backup and funding", async
 	test.setTimeout(150000);
 	const origin = "http://localhost:3000";
 	async function post(p: Page, path: string, data: object) {
-		const res = await p.request.post(`${origin}/api/${path}`, {
-			data,
-			headers: { origin, "Idempotency-Key": crypto.randomUUID() },
-		});
+		const request = () =>
+			p.request.post(`${origin}/api/${path}`, {
+				data,
+				headers: { origin, "Idempotency-Key": crypto.randomUUID() },
+			});
+		// Fast CI runs share the demo login quota across browser contexts.
+		// Honor one server cooldown only for fixture sign-in. Never replay commands.
+		let res = await request();
+		if (path === "demo" && res.status() === 429) {
+			const seconds = Number(res.headers()["retry-after"] ?? 60);
+			expect(seconds).toBeGreaterThanOrEqual(0);
+			expect(seconds).toBeLessThanOrEqual(60);
+			await wait(1000 * (seconds + 1));
+			res = await request();
+		}
 		expect(res.ok(), await res.text()).toBeTruthy();
 		return res.json();
 	}

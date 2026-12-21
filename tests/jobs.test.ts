@@ -176,6 +176,9 @@ async function fixture(t: TestContext) {
 		negotiate,
 		offer,
 		advance,
+		setNow: (value: Date) => {
+			now = value;
+		},
 		now: () => now,
 		hazard: (value: boolean) => {
 			safe = !value;
@@ -1017,4 +1020,348 @@ test("failed capture allows retry and processor fees stay separate", async (t) =
 		)[0].cents,
 		55,
 	);
+});
+
+import { instant, addDays } from "../packages/domain/recurrence.ts";
+import { runSchedule } from "../apps/api/dispatch.ts";
+import { token } from "../apps/api/visit-data.ts";
+async function recurringFixture(t: TestContext) {
+	const f = await fixture(t);
+	await f.link();
+	await f.grant();
+	let first = (await f.me(owner)).listing.saturday;
+	if (Number(first.slice(-2)) > 21) first = addDays(first, 14);
+	const today = addDays(first, -7);
+	f.setNow(instant(today, 10));
+	const send = (role: string, data: object) => f.post(role, "recurring", data);
+	const primary = token("demo-WORKER");
+	const terms = {
+		primary,
+		backup: null,
+		skill: "leaves",
+		broadcast: false,
+		first,
+		last: first,
+		hour: 10,
+		cents: 5000,
+		cap: 20000,
+		cadence: "weekly",
+	};
+	async function createPlan(fields: object = {}, backup?: string) {
+		const { id } = await f.ok(
+			send(owner, {
+				...terms,
+				...fields,
+				action: "create",
+				backup: backup ? token(backup) : null,
+			}),
+		);
+		const ref = { id, revision: 1 };
+		for (const role of backup ? [worker, backup] : [worker]) {
+			const approve = {
+				action: "approve",
+				...ref,
+				candidate: role === worker ? primary : token(role),
+			};
+			await f.ok(send(role, approve));
+			await f.ok(send(guardian, approve));
+		}
+		return ref;
+	}
+	const offers = async (role = worker) =>
+		(await f.me(role)).recurring.offers as { id: string; day: string }[];
+	const take = (offer: string, role = worker) =>
+		send(role, { action: "accept", offer });
+	return { ...f, createPlan, today, first, terms, offers, take, send };
+}
+test("recurring restart, quiet delivery, pause, skip and revision isolation", async (t) => {
+	const f = await recurringFixture(t);
+	f.setNow(instant(f.today, 2, 30));
+	const ref = await f.createPlan({ last: addDays(f.first, 14) });
+	const db = f.db;
+	assert.equal(
+		(await db`select from dispatch_offers where response_deadline_at is null`)
+			.length,
+		3,
+	);
+	f.setNow(instant(f.today, 10));
+	await Promise.all([runSchedule(db, f.now()), runSchedule(db, f.now())]);
+	const offers = await f.offers();
+	assert.equal(offers.length, 3);
+	await f.ok(f.send(owner, { ...ref, action: "pause" }));
+	assert.equal((await f.take(offers[0].id)).statusCode, 409);
+	await f.ok(f.send(owner, { ...ref, action: "skip" }));
+	await f.ok(f.send(owner, { ...ref, action: "resume" }));
+	assert.equal((await f.offers()).length, 2);
+	await f.ok(
+		f.send(owner, { ...ref, action: "edit", ...f.terms, cents: 4200 }),
+	);
+	assert.equal((await f.offers()).length, 0);
+	assert.equal(
+		(
+			await f.send(worker, {
+				...ref,
+				action: "approve",
+				candidate: f.terms.primary,
+			})
+		).statusCode,
+		409,
+	);
+});
+test("recurring fallback, race, crash recovery and simulated capture", async (t) => {
+	const f = await recurringFixture(t),
+		db = f.db;
+	await f.candidate("backup");
+	await f.createPlan({}, "backup");
+	const primary = (await f.offers())[0].id;
+	await f.ok(f.send(worker, { action: "decline", offer: primary }));
+	const offer = (await f.offers("backup"))[0].id;
+	assert.equal((await f.take(primary)).statusCode, 409);
+	f.hazard(true);
+	assert.equal((await f.take(offer, "backup")).statusCode, 409);
+	f.hazard(false);
+	const answers = await Promise.all([
+		f.take(offer, "backup"),
+		f.take(offer, "backup"),
+	]);
+	assert.deepEqual(answers.map((a) => a.statusCode).sort(), [200, 409]);
+	assert.equal(
+		(await db`select from jobs where state='Awaiting payment'`).length,
+		1,
+	);
+	assert.equal(
+		(await db`select from outbox_events where kind='finance.request'`).length,
+		1,
+	);
+	await runSchedule(db, f.now());
+	await recoverPayments(db, f.now());
+	await recoverPayments(db, f.now());
+	assert.equal((await db`select from jobs where state='Scheduled'`).length, 1);
+	assert.equal(
+		(await db`select from spending_reservations where status='CONSUMED'`)
+			.length,
+		1,
+	);
+	assert.equal(
+		(await db`select from subscription_dispatches where status='ASSIGNED'`)
+			.length,
+		1,
+	);
+});
+test("recurring concurrent spending cap and expiry release", async (t) => {
+	const f = await recurringFixture(t),
+		db = f.db;
+	await f.createPlan({
+		last: addDays(f.first, 7),
+		cap: 5000,
+		requireAction: true,
+	});
+	const answers = await Promise.all(
+		(await f.offers()).map((o) => f.take(o.id)),
+	);
+	assert.deepEqual(answers.map((a) => a.statusCode).sort(), [200, 409]);
+	assert.match(
+		answers.find((a) => a.statusCode === 409)?.body ?? "",
+		/MONTHLY_CAP_EXCEEDED/,
+	);
+	await runDeadlines(db, () => instant(f.today, 13));
+	assert.equal(
+		(await db`select from spending_reservations where status='RELEASED'`)
+			.length,
+		1,
+	);
+	assert.equal(
+		(await db`select from worker_reservations where active`).length,
+		0,
+	);
+});
+test("recurring five concurrent claims respect three daily visits and travel", async (t) => {
+	const f = await recurringFixture(t);
+	for (const hour of [10, 10, 12, 12, 14]) await f.createPlan({ hour });
+	const answers = await Promise.all(
+		(await f.offers()).map((o) => f.take(o.id)),
+	);
+	assert.equal(answers.filter((a) => a.statusCode === 200).length, 3);
+	assert.equal(
+		(await f.db`select from worker_reservations where active`).length,
+		3,
+	);
+});
+test("recurring broadcast requires fresh guardian approval for each claimant", async (t) => {
+	const f = await recurringFixture(t);
+	await f.candidate("east");
+	await f.candidate("west");
+	await f.db`insert into feature_flags values('broadcast',true) on conflict(name) do update set enabled=true`;
+	await f.createPlan({ broadcast: true });
+	await f.ok(
+		f.send(worker, { action: "decline", offer: (await f.offers())[0].id }),
+	);
+	const claims = [];
+	for (const role of ["east", "west"]) {
+		const offer = (await f.offers(role))[0].id;
+		assert.match(
+			(await f.take(offer, role)).body,
+			/GUARDIAN_APPROVAL_REQUIRED/,
+		);
+		assert.equal(
+			(await f.send(owner, { action: "authorize", offer })).statusCode,
+			403,
+		);
+		await f.ok(f.send(guardian, { action: "authorize", offer }));
+		claims.push({ role, offer });
+	}
+	const answers = await Promise.all(claims.map((c) => f.take(c.offer, c.role)));
+	assert.deepEqual(answers.map((a) => a.statusCode).sort(), [200, 409]);
+});
+test("recurring failed capture releases holds before fallback", async (t) => {
+	const f = await recurringFixture(t);
+	await f.candidate("alternate");
+	await f.createPlan({}, "alternate");
+	await f.ok(f.take((await f.offers())[0].id));
+	const [op] = await f.db`select id from payment_attempts`;
+	await processAttempt(f.db, op.id, f.now(), {
+		async execute(op) {
+			return { success: false, cents: op.cents };
+		},
+	});
+	await runSchedule(f.db, f.now());
+	assert.equal((await f.offers("alternate")).length, 1);
+	assert.equal((await f.db`select from jobs where state='Canceled'`).length, 1);
+	assert.equal(
+		(await f.db`select from spending_reservations where status='HELD'`).length,
+		0,
+	);
+});
+test("recurring owner recovery, accepted visit survives edit, refund keeps cap consumed", async (t) => {
+	const f = await recurringFixture(t);
+	const ref = await f.createPlan({ requireAction: true });
+	const { id } = await f.ok(f.take((await f.offers())[0].id));
+	const job = { id, version: 1, revision: 1 };
+	assert.match(
+		(await f.post(worker, "jobs", { ...job, action: "start" })).body,
+		/PAYMENT_NOT_FUNDED/,
+	);
+	await f.ok(f.post(owner, "jobs", { ...job, action: "pay" }));
+	await f.ok(f.send(owner, { ...f.terms, ...ref, action: "edit", cap: 8000 }));
+	assert.equal(
+		(
+			await f.db`select from recurring_occurrences where job=${id} and status='ASSIGNED' and revision=1`
+		).length,
+		1,
+	);
+	f.hazard(true);
+	assert.match(
+		(await f.post(worker, "jobs", { ...job, version: 2, action: "start" }))
+			.body,
+		/UNSAFE_WEATHER/,
+	);
+	await f.ok(f.post(owner, "jobs", { ...job, version: 2, action: "cancel" }));
+	assert.equal(
+		(await f.db`select from spending_reservations where status='CONSUMED'`)
+			.length,
+		1,
+	);
+});
+test("recurring consent withdrawal invalidates even after subsequent consent", async (t) => {
+	const f = await recurringFixture(t);
+	await f.createPlan();
+	const offer = (await f.offers())[0].id;
+	for (const grant of [false, true]) {
+		const policy = (await f.me(guardian)).children[0];
+		await f.ok(
+			f.post(guardian, "command", {
+				action: "consent",
+				grant,
+				child: policy.child,
+				version: policy.version,
+			}),
+		);
+	}
+	assert.equal((await f.take(offer)).statusCode, 409);
+	assert.equal((await f.offers()).length, 0);
+});
+
+test("recurring funded reschedule retains occurrence, original month and one capture", async (t) => {
+	const f = await recurringFixture(t);
+	await f.createPlan();
+	const { id } = await f.ok(f.take((await f.offers())[0].id));
+	await recoverPayments(f.db, f.now());
+	const before =
+		await f.db`select id,original_local from recurring_occurrences where job=${id}`;
+	const change = {
+		action: "offer",
+		id,
+		date: addDays(f.first, 35),
+		hour: 12,
+		cents: 5000,
+		revision: 1,
+		version: 2,
+	};
+	await f.ok(f.post(owner, "jobs", change));
+	for (const [role, version] of [
+		[worker, 3],
+		[guardian, 4],
+	] as const)
+		await f.ok(
+			f.post(role, "jobs", { action: "agree", id, revision: 2, version }),
+		);
+	const after =
+		await f.db`select id,original_local from recurring_occurrences where job=${id} and status='ASSIGNED'`;
+	assert.deepEqual(after[0], before[0]);
+	const [result] =
+		await f.db`select service_month::text as month, snapshot->'subscription'->>'occurrence' as visit
+ from spending_reservations join job_terms using(job) where revision=2 and job=${id}`;
+	assert.equal(result.month.slice(0, 7), f.first.slice(0, 7));
+	assert.equal(result.visit, before[0].id);
+	assert.equal(
+		(await f.db`select from ledger_transactions where kind='capture'`).length,
+		1,
+	);
+});
+
+test("recurring count limit applies across distinct slots and payment recovery is owner-only", async (t) => {
+	const f = await recurringFixture(t);
+	await f.db`update guardian_policies set daily_visits=1 where child='demo-WORKER'`;
+	for (const hour of [10, 14])
+		await f.createPlan({ hour, requireAction: true });
+	const results = await Promise.all(
+		(await f.offers()).map((o) => f.take(o.id)),
+	);
+	assert.deepEqual(results.map((r) => r.statusCode).sort(), [200, 409]);
+	assert.match(
+		results.find((r) => r.statusCode === 409)?.body ?? "",
+		/WORKER_CAPACITY_EXCEEDED/,
+	);
+	for (const role of [worker, guardian, owner]) {
+		const list = (await f.me(role)).recurring.list;
+		const pending = list
+			.map((p: { occurrences: object[] }) => p.occurrences[0])
+			.find((v: { status: string }) => v.status === "PENDING_FUNDING");
+		assert.equal(
+			pending.recovery,
+			role === owner ? "PAYMENT_ACTION_REQUIRED" : null,
+		);
+		assert.equal(!!pending.job, role === owner);
+	}
+});
+test("recurring overnight quiet-hour change defers primary then respects backup hours", async (t) => {
+	const f = await recurringFixture(t);
+	await f.candidate("late");
+	f.setNow(instant(f.today, 2));
+	await f.createPlan({}, "late");
+	await f.db`update guardian_policies set quiet_end=case when child='late' then 12 else 11 end`;
+	f.setNow(instant(f.today, 10));
+	await runSchedule(f.db, f.now());
+	assert.equal((await f.offers()).length, 0);
+	f.setNow(instant(f.today, 11));
+	await runSchedule(f.db, f.now());
+	await f.ok(
+		f.send(worker, { action: "decline", offer: (await f.offers())[0].id }),
+	);
+	assert.equal((await f.offers("late")).length, 0);
+	f.setNow(instant(f.today, 12));
+	await runSchedule(f.db, f.now(), false);
+	assert.equal((await f.offers("late")).length, 0);
+	await runSchedule(f.db, f.now());
+	assert.equal((await f.offers("late")).length, 1);
 });

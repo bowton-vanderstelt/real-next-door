@@ -121,7 +121,7 @@ function Job({
 	const role = c.owner ? "HOMEOWNER" : c.worker ? "WORKER" : "GUARDIAN";
 	const funded = c.payment === "CAPTURED";
 	return (
-		<article data-testid="job">
+		<article id={`job-${c.id}`} data-testid="job">
 			<h4>
 				{catalog[c.skill].label} · {money(c.cents)}
 			</h4>

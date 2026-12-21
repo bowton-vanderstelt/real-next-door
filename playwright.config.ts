@@ -7,7 +7,7 @@ export default defineConfig({
 		launchOptions: { executablePath: process.env.CHROMIUM_PATH },
 	},
 	webServer: {
-		command: "pnpm run dev",
+		command: "VISIT_TEST_DAYTIME=true pnpm run dev",
 		url: "http://localhost:3000",
 		reuseExistingServer: !process.env.CI,
 		timeout: 120000,

@@ -1,3 +1,4 @@
+import { room } from "./visit-data.ts";
 import { enqueue, journal } from "./finance-data.ts";
 import type { JobCommand } from "../../packages/contracts/jobs.ts";
 import { State as S } from "../../packages/domain/index.ts";
@@ -177,7 +178,11 @@ export async function runJob(
 		await save(tx, j, next(j, action), simulation.now());
 	} else {
 		check(j.worker && contact && (owner || worker || approver));
+		const [visit] =
+			await tx`select t.snapshot->'subscription' as ref from worker_reservations r join job_terms t on t.job=r.job and t.revision=1 where r.job=${j.id}`;
 		const start = action === "start" || action === "simulateStart";
+		if (visit && (start || b.action === "offer"))
+			check(j.payment === "CAPTURED", "PAYMENT_NOT_FUNDED", 409);
 		if (b.action === "offer") {
 			check(
 				!(
@@ -203,15 +208,8 @@ export async function runJob(
 		// All service slots are one hour. Count funded work against the Denver
 		// service week and keep outstanding negotiations from using a funded slot twice.
 		if (action === "pay" || start || j.payment === "CAPTURED") {
-			const [capacity] = await tx`select
- count(*) filter(where other.state in ('Negotiating','Scheduled','Working') and other.service_date=${j.date} and other.hour=${j.hour})=0 as free,
- count(*) filter(where other.state in ('Negotiating','Scheduled','Working','Confirm completion','Disputed','Paid'))<p.weekly_hours as within_limit
- from guardian_policies p left join jobs other on other.worker=p.child and other.id<>${j.id}
- and other.payment in ('CAPTURED','RELEASED')
- and date_trunc('week',other.service_date::timestamp)=date_trunc('week',${j.date}::timestamp)
- where p.child=${j.worker} group by p.weekly_hours`;
 			check(
-				capacity?.free && capacity.within_limit,
+				await room(tx, j.worker, j.date, j.hour, j.id),
 				"WORKER_CAPACITY_EXCEEDED",
 				409,
 			);
@@ -237,7 +235,7 @@ export async function runJob(
 					end: j.hour + 1,
 					zone: "America/Denver",
 					minutes: 60,
-					mode: "ONE_OFF",
+					mode: visit ? "RECURRING_SCHEDULE" : "ONE_OFF",
 					currency: "USD",
 					pricing: "flat",
 					commissionBps: 1000,
@@ -245,7 +243,7 @@ export async function runJob(
 					cancel: "full before start",
 					roles: ["WORKER", "HOMEOWNER", "GUARDIAN"],
 					selfDealing: false,
-					subscription: null,
+					subscription: visit?.ref ?? null,
 					weather: null,
 				};
 				await tx`insert into job_terms values(${id},${j.revision},${j.owner_id},${j.worker},${g.guardian},${j.cents},${JSON.stringify(snapshot)}::text::jsonb)`;

@@ -65,10 +65,10 @@ async function ownSchedule(tx: Tx, worker: string, date: string) {
 }
 
 // Keep the complete matching decision on the server. Only aliases cross the API.
-async function matches(tx: Tx, a: Actor, d: Draft, date: string) {
+export async function candidates(tx: Tx, a: Actor, d: Draft, date: string) {
 	const owner = a.role === "HOMEOWNER" ? a.id : "demo-HOMEOWNER";
 	const rows =
-		await tx`select w.alias,w.neighborhood,p.age,g.curfew_hour,g.weekly_hours,
+		await tx`select w.id,w.alias,w.neighborhood,p.age,g.curfew_hour,g.weekly_hours,
  s.day,s.start_hour,s.end_hour,
  exists(select from availability_exceptions where worker=w.id and unavailable=${d.date}) as away,
  exists(select from blocks where (actor=${owner} and target=w.id) or (target=${owner} and actor=w.id)) as blocked,
@@ -104,7 +104,10 @@ async function matches(tx: Tx, a: Actor, d: Draft, date: string) {
 				date,
 			),
 		)
-		.map((r) => ({ alias: r.alias }));
+		.map((r) => ({ id: r.id as string, alias: r.alias as string }));
+}
+async function matches(tx: Tx, a: Actor, d: Draft, date: string) {
+	return (await candidates(tx, a, d, date)).map(({ alias }) => ({ alias }));
 }
 export async function preview(tx: Tx, a: Actor, d: Draft) {
 	if (a.role !== "HOMEOWNER" || !(await active(tx, a.id, a.neighborhood)))

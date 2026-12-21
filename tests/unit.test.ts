@@ -111,3 +111,31 @@ test("eligibility requires all gates and the complete hour", () => {
 			age >= 15,
 		);
 });
+
+import { postings } from "../packages/domain/ledger.ts";
+test("mock ledger conserves cents for every disposition", () => {
+	for (const amount of [1, 5, 105, 2000, 5000]) {
+		for (const kind of [
+			"capture",
+			"refund",
+			"release",
+			"settlement",
+			"withdrawal",
+		] as const) {
+			const entries = postings(
+				kind,
+				kind === "withdrawal" ? null : "example",
+				"fictional",
+				5000,
+				amount,
+			);
+			assert.equal(
+				Object.values(entries).reduce((sum, n) => sum + n, 0),
+				0,
+			);
+		}
+	}
+	assert.throws(() =>
+		postings("settlement", "example", "fictional", 5000, 5001),
+	);
+});

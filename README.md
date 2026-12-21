@@ -42,3 +42,11 @@ For password login use demo-WORKER with fictional-worker, demo-GUARDIAN with fic
 After granting consent, choose Homeowner and open Compose a job. On the suggested Saturday, compare Water plants at 10:00 with Sweep a path at 10:00. The fictional worker qualifies for watering only. Try Rake leaves at 14:00 and 15:00 to see the end of the worker's shift. In Worker, open My services and availability to edit offerings, weekend slots and days off.
 
 Schedule changes persist. Job drafts stay private and disappear on reload. The neighborhood board uses fictional examples until job persistence is introduced. See the [Sprint 2 contract](docs/contracts/sprint-2.md).
+
+## Sprint 3 one-off simulation
+
+The preview remains private until you select **Post job**. Use fresh fictional data, link the worker and grant consent as in Sprint 1. In Homeowner, preview Saturday raking at 10:00 and post for $50. Invite the fictional worker. Accept as Worker, allow conversation as Guardian, then send an offer as Worker. Approve as Guardian and Homeowner and select **Simulate prepayment**.
+
+Use **Simulate scheduled start** as Worker for an immediate demo, finish and confirm as Homeowner. The worker earns $45. A designated guardian can simulate withdrawal. Separate posted jobs can demonstrate cancellation before start or dispute after start. For a partial settlement enter a $20 gross award as Admin. All amounts are fictional.
+
+Read the [Sprint 3 contract](docs/contracts/sprint-3.md) for the state, privacy, ledger, evidence and retry rules.

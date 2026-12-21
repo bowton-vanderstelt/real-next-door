@@ -1,3 +1,7 @@
+import { jobCommand } from "../../packages/contracts/jobs.ts";
+import { runJob } from "./job-command.ts";
+import { protectJobs } from "./job-data.ts";
+import { dashboard } from "./job-view.ts";
 import { board, preview, saveSchedule } from "./catalog.ts";
 import { draft, schedule } from "../../packages/contracts/catalog.ts";
 import { randomBytes } from "node:crypto";
@@ -18,6 +22,7 @@ import { active, apply, Denied, digest, type Actor } from "./authority.ts";
 export async function buildApi(
 	sql: postgres.Sql,
 	settings: ReturnType<typeof config>,
+	simulation = { now: () => new Date(), safe: () => true },
 ) {
 	const api = Fastify({ bodyLimit: 4096 });
 	const prod = settings.APP_ENV === "production";
@@ -81,6 +86,10 @@ export async function buildApi(
 		fn: (tx: postgres.TransactionSql, a: Actor) => Promise<T>,
 	) {
 		return sql.begin(async (tx) => {
+			// Order policy changes, pair-wide interventions and monetary commands in the
+			// single demo database. Acquire before session and job locks to avoid inversion.
+			if (req.method === "POST" && req.url !== "/api/board/preview")
+				await tx`select pg_advisory_xact_lock(71003)`;
 			const [a] = await tx<
 				Actor[]
 			>`select u.id,u.adult_verified,u.neighborhood,s.role from sessions s join users u on s.user_id=u.id where token_hash=${token(req)} and expires_at>now() and (not u.fixture or ${!prod}) for update of s`;
@@ -147,6 +156,7 @@ export async function buildApi(
 					: [];
 			return {
 				id: a.id,
+				work: enabled ? await dashboard(tx, a) : null,
 				role: a.role,
 				enabled,
 				roles,
@@ -170,7 +180,10 @@ export async function buildApi(
 					await tx`insert into identity_receipts(actor,request_id) values(${a.id},${requestId}) on conflict do nothing returning request_id`;
 				if (!receipt) throw new Denied("DUPLICATE_COMMAND", 409);
 				if (b.action === "schedule") return saveSchedule(tx, a, b);
-				return apply(tx, a, b);
+				const response = await apply(tx, a, b);
+				if (["consent", "suspend", "unlink", "designate"].includes(b.action))
+					await protectJobs(tx, a);
+				return response;
 			});
 			if ("error" in result && result.error) res.code(403);
 			return result;
@@ -182,6 +195,20 @@ export async function buildApi(
 		async (req) => {
 			const d = draft.parse(req.body);
 			return authenticated(req, (tx, a) => preview(tx, a, d));
+		},
+	);
+	api.post(
+		"/api/jobs",
+		{ config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
+		async (req) => {
+			const b = jobCommand.parse(req.body);
+			const key = z.uuid().parse(req.headers["idempotency-key"]);
+			return authenticated(req, async (tx, a) => {
+				const [receipt] =
+					await tx`insert into identity_receipts(actor,request_id) values(${a.id},${key}) on conflict do nothing returning request_id`;
+				if (!receipt) throw new Denied("DUPLICATE_COMMAND", 409);
+				return runJob(tx, a, b, key, !prod, simulation);
+			});
 		},
 	);
 	return api;

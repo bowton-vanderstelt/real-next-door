@@ -127,7 +127,13 @@ function ScheduleForm({
 	);
 }
 
-function Composer({ listing }: { listing: Listing }) {
+function Composer({
+	listing,
+	publish,
+}: {
+	listing: Listing;
+	publish: (data: object) => void;
+}) {
 	const [skill, setSkill] = useState<Skill>(listing.services[0]);
 	const [draft, setDraft] = useState<Draft | null>(null);
 	const [matches, setMatches] = useState<Match[]>([]);
@@ -169,7 +175,7 @@ function Composer({ listing }: { listing: Listing }) {
 		<>
 			<details open>
 				<summary>Compose a job</summary>
-				<p>Private preview only. Reloading clears the draft.</p>
+				<p>Preview privately, then post to your neighborhood.</p>
 				<form
 					className="row composer"
 					onSubmit={(e) => {
@@ -245,6 +251,34 @@ function Composer({ listing }: { listing: Listing }) {
 						)}
 					</>
 				)}
+				{draft && !message && (
+					<form
+						onSubmit={(e) => {
+							e.preventDefault();
+							publish({
+								action: "post",
+								draft,
+								cents: Math.round(
+									Number(new FormData(e.currentTarget).get("price")) * 100,
+								),
+							});
+						}}
+					>
+						<label>
+							Job price (USD)
+							<input
+								name="price"
+								type="number"
+								required
+								min="0.01"
+								step="0.01"
+								max="1000"
+								defaultValue="50"
+							/>
+						</label>
+						<button type="submit">Post job</button>
+					</form>
+				)}
 			</article>
 		</>
 	);
@@ -252,10 +286,12 @@ function Composer({ listing }: { listing: Listing }) {
 export function Board({
 	listing,
 	owner,
+	publish,
 	send,
 }: {
 	listing: Listing;
 	owner: boolean;
+	publish: (data: object) => void;
 	send: (data: Schedule) => void;
 }) {
 	return (
@@ -263,7 +299,11 @@ export function Board({
 			<h3>Neighborhood job board</h3>
 			<p>{listing.neighborhood} · Denver time</p>
 			{owner ? (
-				<Composer key={listing.services.join()} listing={listing} />
+				<Composer
+					publish={publish}
+					key={listing.services.join()}
+					listing={listing}
+				/>
 			) : (
 				<ScheduleForm
 					key={listing.schedule?.revision}

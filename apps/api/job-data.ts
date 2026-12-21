@@ -1,0 +1,160 @@
+import type postgres from "postgres";
+import { randomUUID } from "node:crypto";
+import { postings, type Movement } from "../../packages/domain/ledger.ts";
+import { State as S, transitions } from "../../packages/domain/index.ts";
+import { catalog, type Skill } from "../../packages/domain/catalog.ts";
+import { Denied, digest, type Actor } from "./authority.ts";
+import { candidates } from "./catalog.ts";
+export type Tx = postgres.TransactionSql;
+export type Job = {
+	id: string;
+	owner_id: string;
+	worker: string | null;
+	neighborhood: string;
+	skill: Skill;
+	date: string;
+	hour: number;
+	cents: number;
+	state: S;
+	payment: string;
+	version: number;
+	revision: number;
+};
+export function check(
+	ok: unknown,
+	code = "FORBIDDEN",
+	status = 403,
+): asserts ok {
+	if (!ok) throw new Denied(code, status);
+}
+export function next(j: Job, action: string) {
+	const target = (transitions[j.state] as Record<string, S>)[action];
+	check(target, "INVALID_STATE", 409);
+	return target;
+}
+export async function load(tx: Tx, id: string) {
+	const [j] = await tx<
+		Job[]
+	>`select *,service_date::text as date from jobs where id=${id} for update`;
+	check(j, "NOT_FOUND", 404);
+	return j;
+}
+export async function save(tx: Tx, j: Job, state: S) {
+	const [saved] =
+		await tx`update jobs set version=version+1,state=${state},worker=${j.worker},revision=${j.revision},service_date=${j.date},hour=${j.hour},cents=${j.cents},payment=${j.payment},finished_at=case when ${state}::text='Confirm completion' then now() else finished_at end where id=${j.id} and version=${j.version} returning version`;
+	check(saved, "JOB_VERSION_CONFLICT", 409);
+}
+export async function audit(tx: Tx, a: Actor, id: string, action: string) {
+	await tx`insert into outbox_events(id,kind,payload,due_at) values(${randomUUID()},'job.changed',${JSON.stringify({ actor: a.id, role: a.role, id, action })},now())`;
+}
+export async function balance(tx: Tx, worker: string) {
+	const [row] =
+		await tx`select -coalesce(sum(cents),0) as amount from ledger_entries where account=${`worker:${worker}`}`;
+	return Number(row.amount);
+}
+export async function book(
+	tx: Tx,
+	kind: Movement,
+	operation: string,
+	worker: string,
+	cents: number,
+	job: string | null,
+	award = 0,
+) {
+	const header = randomUUID();
+	await tx`insert into ledger_transactions(id,operation,job,kind) values(${header},${operation},${job},${kind})`;
+	for (const [account, amount] of Object.entries(
+		postings(kind, job, worker, cents, award),
+	)) {
+		if (amount)
+			await tx`insert into ledger_entries values(${header},${account},${amount})`;
+	}
+}
+export async function options(tx: Tx, j: Job, atStart = false) {
+	const [clock] =
+		await tx`select ((now() at time zone 'America/Denver')::date - ${atStart ? 1 : 0}::integer)::text as day`;
+	const owner = {
+		id: j.owner_id,
+		role: "HOMEOWNER",
+		adult_verified: true,
+		neighborhood: j.neighborhood,
+	};
+	const draft = {
+		skill: j.skill,
+		date: j.date,
+		hour: j.hour,
+		indoor: false,
+		equipment: catalog[j.skill].equipment,
+	};
+	return (await candidates(tx, owner, draft, clock.day)).map((w) => ({
+		...w,
+		candidate: digest(`${j.id}:${w.id}`),
+	}));
+}
+export async function authority(tx: Tx, a: Actor, j: Job) {
+	const [link] =
+		await tx`select guardian,designated from guardian_links where child=${j.worker} and guardian=${a.id}`;
+	const owner = a.role === "HOMEOWNER" && a.id === j.owner_id;
+	const worker = a.role === "WORKER" && a.id === j.worker;
+	const guardian =
+		a.role === "GUARDIAN" && a.adult_verified && !!link && a.id !== j.owner_id;
+	const approver = guardian && !!link.designated;
+	const [invitation] =
+		await tx`select worker from job_invitations where job=${j.id} and worker=${a.id} and status='pending'`;
+	const invited =
+		a.role === "WORKER" && !!invitation && j.state === S.Requested;
+	const [adminArea] =
+		await tx`select 1 from neighborhood_memberships where user_id=${a.id} and neighborhood=${j.neighborhood} and status='active'`;
+	const admin =
+		a.role === "ADMIN" &&
+		!!adminArea &&
+		a.id !== j.owner_id &&
+		a.id !== j.worker &&
+		!link;
+	const [visible] =
+		await tx`select 1 from visible_workers where id=${j.worker} and neighborhood=${j.neighborhood} and not exists(select from guardian_links where child=${j.worker} and guardian=${j.owner_id}) and not exists(select from blocks where (actor=${j.worker} and target=${j.owner_id}) or (actor=${j.owner_id} and target=${j.worker})) and exists(select from neighborhood_memberships where user_id=${j.owner_id} and neighborhood=${j.neighborhood} and status='active')`;
+	return {
+		owner,
+		worker,
+		guardian,
+		approver,
+		invited,
+		admin,
+		party: owner || worker || guardian,
+		contact: !!visible,
+	};
+}
+export async function stop(tx: Tx, j: Job, a: Actor, reason: string) {
+	if ([S.Working, S.Confirm].includes(j.state)) {
+		await tx`insert into disputes(job,actor,reason) values(${j.id},${a.id},${reason})`;
+		await save(tx, j, next(j, "dispute"));
+	} else if (![S.Paid, S.Refunded, S.Canceled, S.Disputed].includes(j.state)) {
+		if (j.payment === "CAPTURED") {
+			check(j.worker);
+			await book(tx, "refund", `refund:${j.id}`, j.worker, j.cents, j.id);
+			j.payment = "REFUNDED";
+		}
+		await tx`update job_invitations set status='invalidated' where job=${j.id} and status='pending'`;
+		await save(tx, j, j.payment === "REFUNDED" ? S.Refunded : S.Canceled);
+	}
+}
+export async function protectJobs(tx: Tx, a: Actor) {
+	const invalidated =
+		await tx`update job_invitations i set status='invalidated' from jobs j
+where i.job=j.id and i.status='pending' and
+(not exists(select from visible_workers where id=i.worker and neighborhood=j.neighborhood)
+or exists(select from blocks where (actor=i.worker and target=j.owner_id) or (actor=j.owner_id and target=i.worker)))
+returning i.job`;
+	for (const { job } of invalidated) {
+		await tx`update jobs set version=version+1,state=case when exists(select from job_invitations where job=${job} and status='pending') then 'Requested' else 'Posted' end where id=${job} and state='Requested'`;
+		await audit(tx, a, job, "invitation-revoked");
+	}
+	const rows = await tx<
+		Job[]
+	>`select j.*,j.service_date::text as date from jobs j where worker is not null and state in ('Working','Confirm completion') and (not exists(select from visible_workers where id=j.worker)
+or not exists(select from neighborhood_memberships where user_id=j.owner_id and neighborhood=j.neighborhood and status='active')) for update`;
+	for (const j of rows) {
+		await stop(tx, j, a, "Authority revoked");
+		await audit(tx, a, j.id, "safe-stop");
+	}
+}

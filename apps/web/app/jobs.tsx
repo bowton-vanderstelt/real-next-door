@@ -1,0 +1,316 @@
+"use client";
+import { catalog, type Skill } from "../../../packages/domain/catalog";
+import { replies } from "../../../packages/contracts/jobs";
+type Card = {
+	id: string;
+	version: number;
+	revision: number;
+	state: string;
+	payment: string;
+	skill: Skill;
+	date: string;
+	hour: number;
+	cents: number;
+	neighborhood: string;
+	owner: boolean;
+	worker: boolean;
+	guardian: boolean;
+	approver: boolean;
+	admin: boolean;
+	invited: boolean;
+	contact: boolean;
+	threadHidden: boolean;
+	assigned: boolean;
+	choices: { candidate: string; alias: string }[];
+	votes: string[];
+	reports: { id: string; reason: string }[];
+	messages: { seq: string; role: string; preset: string }[];
+	reviews: { role: string; stars: number; preset: string }[];
+	earned: number;
+	refund: number;
+	fee: number;
+};
+export type Work = {
+	cards: Card[];
+	available: number | null;
+	wallets: { child: string; cents: number; designated: boolean }[];
+};
+type Send = (data: object) => void;
+function money(cents: number) {
+	return `$${(cents / 100).toFixed(2)}`;
+}
+export function Jobs({
+	work,
+	send,
+	demo,
+}: {
+	work: Work;
+	send: Send;
+	demo: boolean;
+}) {
+	return (
+		<div className="portfolio">
+			{work.available !== null && (
+				<p>
+					Available earnings <b>{money(work.available)}</b>
+				</p>
+			)}
+			{work.wallets.map((w) => (
+				<p key={w.child}>
+					{w.child} · {money(w.cents)} available{" "}
+					{w.designated && w.cents > 0 && (
+						<button
+							type="button"
+							onClick={() => send({ action: "withdraw", child: w.child })}
+						>
+							Simulate withdrawal
+						</button>
+					)}
+				</p>
+			))}
+			{work.cards.length > 0 && <h3>One-off jobs</h3>}
+			{work.cards.map((c) => (
+				<Job key={c.id} c={c} demo={demo} send={send} />
+			))}
+		</div>
+	);
+}
+function Job({ c, send, demo }: { c: Card; send: Send; demo: boolean }) {
+	const dispatch = (action: string, data: object = {}) =>
+		send({
+			action,
+			id: c.id,
+			revision: c.revision,
+			version: c.version,
+			...data,
+		});
+	const button = (text: string, action: string, data: object = {}) => (
+		<button type="button" onClick={() => dispatch(action, data)}>
+			{text}
+		</button>
+	);
+	const inState = (...states: string[]) => states.includes(c.state);
+	const party = c.owner || c.guardian || c.worker;
+	const voter = c.owner || c.worker || c.approver;
+	const role = c.owner ? "HOMEOWNER" : c.worker ? "WORKER" : "GUARDIAN";
+	const funded = c.payment === "CAPTURED";
+	return (
+		<article data-testid="job">
+			<h4>
+				{catalog[c.skill].label} · {money(c.cents)}
+			</h4>
+			<p>
+				{c.neighborhood} · {c.date} at {c.hour}:00 Denver · 1 hour
+			</p>
+			<p>
+				<b>{c.state}</b> · {c.payment}
+			</p>
+			{c.revision > 0 && (
+				<p>
+					Offer {c.revision} · Approved by {c.votes.join(", ")}
+				</p>
+			)}
+			{inState("Paid", "Refunded") && (
+				<p>
+					Earned {money(c.earned)} · Fee {money(c.fee)} · Refunded{" "}
+					{money(c.refund)}
+				</p>
+			)}
+			<div className="row">
+				{c.choices.map((w) => (
+					<button
+						type="button"
+						key={w.candidate}
+						onClick={() => dispatch("invite", { candidate: w.candidate })}
+					>
+						Invite {w.alias}
+					</button>
+				))}
+				{c.invited && (
+					<>
+						{button("Accept invitation", "accept")}
+						{button("Decline", "decline")}
+					</>
+				)}
+				{inState("Guardian review") && c.approver && (
+					<>
+						{button("Allow conversation", "allow")}
+						{button("Decline", "decline")}
+					</>
+				)}
+				{inState("Negotiating") &&
+					voter &&
+					c.contact &&
+					c.revision > 0 &&
+					!c.votes.includes(role) &&
+					button("Approve offer", "agree")}
+				{inState("Awaiting payment") &&
+					c.owner &&
+					c.contact &&
+					button("Simulate prepayment", "pay")}
+				{inState("Scheduled") && c.worker && c.contact && (
+					<>
+						{button("Start work", "start")}
+						{demo && button("Simulate scheduled start", "simulateStart")}
+					</>
+				)}
+				{inState("Working") && c.worker && button("Finish work", "finish")}
+				{inState("Confirm completion") &&
+					c.owner &&
+					c.contact &&
+					button("Confirm and release", "release")}
+				{inState("Working", "Confirm completion") &&
+					party &&
+					button("Dispute", "dispute")}
+				{inState(
+					"Posted",
+					"Requested",
+					"Guardian review",
+					"Negotiating",
+					"Awaiting payment",
+					"Scheduled",
+				) &&
+					party &&
+					button(funded ? "Cancel and refund" : "Cancel job", "cancel")}
+			</div>
+			{voter &&
+				c.contact &&
+				inState("Negotiating", "Awaiting payment", "Scheduled") && (
+					<form
+						className="row terms"
+						key={c.revision}
+						onSubmit={(e) => {
+							e.preventDefault();
+							const data = new FormData(e.currentTarget);
+							dispatch("offer", {
+								date: data.get("date"),
+								hour: Number(data.get("hour")),
+								cents: Math.round(Number(data.get("price")) * 100),
+							});
+						}}
+					>
+						<label>
+							Price (USD)
+							<input
+								type="number"
+								name="price"
+								defaultValue={c.cents / 100}
+								min=".01"
+								max="1000"
+								step=".01"
+								required
+								readOnly={funded}
+							/>
+						</label>
+						<label>
+							Date
+							<input type="date" required name="date" defaultValue={c.date} />
+						</label>
+						<label>
+							Start hour
+							<input
+								type="number"
+								min="9"
+								max="15"
+								required
+								name="hour"
+								defaultValue={c.hour}
+							/>
+						</label>
+						<button type="submit">
+							{funded ? "Propose reschedule" : "Send offer"}
+						</button>
+					</form>
+				)}
+			{c.messages.map((m) => (
+				<p key={m.seq}>
+					<b>{m.role}</b> · {m.preset}
+				</p>
+			))}
+			{!c.threadHidden &&
+				party &&
+				c.contact &&
+				inState(
+					"Negotiating",
+					"Awaiting payment",
+					"Scheduled",
+					"Working",
+					"Confirm completion",
+				) && (
+					<details>
+						<summary>Preset replies</summary>
+						<div className="row">
+							{replies.map((preset) => (
+								<button
+									type="button"
+									key={preset}
+									onClick={() => dispatch("message", { preset })}
+								>
+									{preset}
+								</button>
+							))}
+						</div>
+					</details>
+				)}
+			{party && c.assigned && (
+				<details>
+					<summary>Safety controls</summary>
+					{button("Report concern", "report")}
+					{button("Block contact", "block")}
+				</details>
+			)}
+			{c.reviews.map((r) => (
+				<p key={r.role}>
+					{r.stars}/5 · {r.preset}
+				</p>
+			))}
+			{inState("Paid") &&
+				c.contact &&
+				(c.owner || c.worker) &&
+				!c.reviews.some((r) => r.role === role) &&
+				button("Give five stars", "reviewJob", {
+					stars: 5,
+					preset: "Great work",
+				})}
+			{c.reports.map((r) => (
+				<p key={r.id}>
+					Safety report · {r.reason}{" "}
+					{button("Hide thread", "moderate", { report: r.id, hide: true })}
+					{button("Resolve report", "moderate", { report: r.id, hide: false })}
+				</p>
+			))}
+			{c.admin && inState("Disputed") && (
+				<form
+					onSubmit={(e) => {
+						e.preventDefault();
+						const award = Math.round(
+							Number(new FormData(e.currentTarget).get("award")) * 100,
+						);
+						dispatch("settle", {
+							award,
+							reason:
+								award === 0
+									? "Unfulfilled"
+									: award === c.cents
+										? "Completed"
+										: "Partial work",
+						});
+					}}
+				>
+					<label>
+						Gross award (USD)
+						<input
+							type="number"
+							name="award"
+							required
+							min="0"
+							max={c.cents / 100}
+							step=".01"
+						/>
+					</label>
+					<button type="submit">Settle dispute</button>
+				</form>
+			)}
+		</article>
+	);
+}

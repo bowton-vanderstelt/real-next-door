@@ -1,4 +1,5 @@
 "use client";
+import { Jobs, type Work } from "./jobs";
 import { Board, type Listing } from "./board";
 import { useState, useEffect, useCallback } from "react";
 type Profile = {
@@ -18,6 +19,7 @@ type Profile = {
 		curfew_hour: number;
 	}[];
 	listing: Listing | null;
+	work: Work | null;
 	requests: { id: string; applicant: string; neighborhood: string }[];
 	members: { user_id: string; neighborhood: string }[];
 };
@@ -35,10 +37,7 @@ export function Identity({ demo }: { demo: boolean }) {
 		const update = () => refresh().catch(() => setMe(null));
 		update();
 		window.addEventListener("focus", update);
-		const timer =
-			me?.role === "HOMEOWNER" || me?.role === "WORKER"
-				? window.setInterval(update, 5000)
-				: undefined;
+		const timer = me?.role ? window.setInterval(update, 5000) : undefined;
 		return () => {
 			window.clearInterval(timer);
 			window.removeEventListener("focus", update);
@@ -65,6 +64,10 @@ export function Identity({ demo }: { demo: boolean }) {
 						: `Request declined. ${body.error}`,
 				);
 			else if (body.code) setCode(body.code);
+			else if (path === "jobs")
+				setNotice(
+					body.withdrawn ? "Simulated withdrawal complete." : "Job updated.",
+				);
 			else if (path === "command") setNotice("Changes saved.");
 			await refresh();
 		} catch {
@@ -320,10 +323,18 @@ export function Identity({ demo }: { demo: boolean }) {
 										)}
 									</>
 								)}
+								{me.work && (
+									<Jobs
+										work={me.work}
+										demo={demo}
+										send={(data) => post("jobs", data)}
+									/>
+								)}
 								{me.listing && (
 									<Board
 										key={me.id + me.role}
 										listing={me.listing}
+										publish={(data) => post("jobs", data)}
 										owner={me.role === "HOMEOWNER"}
 										send={send}
 									/>

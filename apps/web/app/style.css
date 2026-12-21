@@ -152,6 +152,29 @@ article {
 .board label {
 	min-width: 0;
 }
+.portfolio article {
+	border: 1px solid #bbd4c6;
+	padding: clamp(1rem, 4vw, 2rem);
+	overflow-wrap: anywhere;
+}
+.portfolio h4 {
+	font-size: 1.3rem;
+	margin: 0;
+}
+.terms {
+	align-items: center;
+}
+.portfolio .terms label {
+	min-width: 0;
+	flex: 1 1 9rem;
+}
+.terms input {
+	width: 100%;
+}
+.portfolio button {
+	margin: 0.25rem 0;
+}
+
 .board .hours label:first-child {
 	align-self: center;
 }

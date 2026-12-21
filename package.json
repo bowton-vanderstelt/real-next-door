@@ -10,7 +10,7 @@
 		"setup": "node --env-file-if-exists=.env infra/setup.js",
 		"dev": "node --env-file=.env infra/dev.js",
 		"test": "tsx --test tests/unit.test.ts",
-		"test:integration": "node --env-file=.env --import tsx --test tests/integration.test.ts",
+		"test:integration": "node --env-file=.env --import tsx --test tests/integration.test.ts tests/jobs.test.ts",
 		"test:e2e": "playwright test",
 		"demo:reset": "node --env-file=.env --import tsx infra/demo.ts reset",
 		"demo:storm": "node --env-file=.env --import tsx infra/demo.ts storm",

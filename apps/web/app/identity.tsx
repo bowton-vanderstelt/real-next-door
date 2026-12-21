@@ -1,4 +1,5 @@
 "use client";
+import { Recurring, type Calendar } from "./recurring";
 import { Finance, type FinancialView } from "./finance";
 import { io } from "socket.io-client";
 import { Hub, Controls, type HubData, type Limits } from "./hub";
@@ -6,6 +7,7 @@ import { Jobs, type Work } from "./jobs";
 import { Board, type Listing } from "./board";
 import { useState, useEffect, useCallback, useRef } from "react";
 type Profile = {
+	recurring: Calendar | null;
 	finance: FinancialView | null;
 	id: string;
 	role: string;
@@ -196,6 +198,15 @@ export function Identity({
 						<p data-testid="live">
 							{live ? "Live updates connected" : "Checking for updates"}
 						</p>
+						{me.recurring && (
+							<Recurring
+								key={me.id + me.role}
+								data={me.recurring}
+								role={me.role}
+								saturday={me.listing?.saturday}
+								send={(data) => post("recurring", data)}
+							/>
+						)}
 						{me.finance && (
 							<Finance
 								data={me.finance}

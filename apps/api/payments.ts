@@ -1,3 +1,4 @@
+import { notify } from "./visit-data.ts";
 import type postgres from "postgres";
 import { mocks } from "../../packages/providers/index.ts";
 import type {
@@ -88,6 +89,12 @@ export async function callback(
 			check(reservation?.cents === p.cents);
 		}
 		if (!result.success) {
+			if (p.kind === "capture" && p.job) {
+				const [job] =
+					await tx`update jobs set state='Canceled',version=version+1 where id=${p.job} and state='Awaiting payment' and version=${p.job_version} and exists(select from worker_reservations where job=${p.job}) returning owner_id`;
+				if (job)
+					await notify(tx, job.owner_id, "Funding failed, fallback requested");
+			}
 			if (p.kind === "transfer") {
 				await journal(tx, "failed_transfer", `failed:${id}`, null, id, {
 					[`PENDING_WITHDRAWALS:${p.worker}`]: p.cents,
@@ -136,7 +143,7 @@ export async function processAttempt(
 	const [known] =
 		await db`select operation from mock_results where operation=${id}`;
 	if (!known) {
-		let outcome:Awaited<ReturnType<PaymentProvider["execute"]>>;
+		let outcome: Awaited<ReturnType<PaymentProvider["execute"]>>;
 		try {
 			outcome = await provider.execute({ id, kind: p.kind, cents: p.cents });
 		} catch {

@@ -155,3 +155,42 @@ test("payment adapters default to simulation and refuse live execution", async (
 		/FEATURE_LOCKED_BY_DEPLOYMENT/,
 	);
 });
+
+import {
+	instant,
+	visits,
+	actionableDeadline,
+} from "../packages/domain/recurrence.ts";
+test("Denver folds use first instant and gaps advance to the next local minute", () => {
+	assert.equal(
+		instant("2026-11-01", 1, 30).toISOString(),
+		"2026-11-01T07:30:00.000Z",
+	);
+	assert.equal(
+		instant("2026-03-08", 2, 30).toISOString(),
+		"2026-03-08T09:00:00.000Z",
+	);
+	assert.equal(
+		+instant("2026-03-14", 10) - +instant("2026-03-07", 10),
+		167 * 3600000,
+	);
+});
+test("month end skips missing dates and alternating weeks cross seasons", () => {
+	assert.deepEqual(visits("2026-01-31", "2026-04-30", "monthly"), [
+		"2026-01-31",
+		"2026-03-31",
+	]);
+	assert.deepEqual(visits("2026-12-26", "2027-01-11", "alternating"), [
+		"2026-12-26",
+		"2027-01-09",
+	]);
+	assert.deepEqual(
+		actionableDeadline(
+			instant("2026-12-26", 19),
+			{ quiet_start: 20, quiet_end: 7, curfew_hour: 18 },
+			instant("2026-12-27", 12),
+			false,
+		),
+		instant("2026-12-27", 8),
+	);
+});

@@ -1,3 +1,6 @@
+import { recurring } from "../../packages/contracts/recurring.ts";
+import { timing } from "./dispatch.ts";
+import { change, recurringView } from "./recurring.ts";
 import { finance, review, resolve } from "./reconciliation.ts";
 import { processAttempt } from "./payments.ts";
 import { realtime } from "./realtime.ts";
@@ -163,6 +166,7 @@ export async function buildApi(
 					: [];
 			return {
 				id: a.id,
+				recurring: enabled ? await recurringView(tx, a) : null,
 				finance: enabled ? await finance(tx, a) : null,
 				hub: enabled ? await hub(tx, a) : null,
 				work: enabled ? await dashboard(tx, a) : null,
@@ -250,6 +254,27 @@ export async function buildApi(
 			if (!card) throw new Denied("NOT_FOUND", 404);
 			return card;
 		}),
+	);
+	api.post(
+		"/api/recurring",
+		{ config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
+		async (req) => {
+			const b = recurring.parse(req.body);
+			const key = z.uuid().parse(req.headers["idempotency-key"]);
+			return authenticated(req, async (tx, a) => {
+				const [receipt] =
+					await tx`insert into identity_receipts(actor,request_id) values(${a.id},${key}) on conflict do nothing returning request_id`;
+				if (!receipt) throw new Denied("DUPLICATE_COMMAND", 409);
+				const id = await change(
+					tx,
+					a,
+					b,
+					await timing(tx, simulation.now(), simulation.safe()),
+					!prod,
+				);
+				return { ok: true, id };
+			});
+		},
 	);
 	api.get("/api/finance", async (req) => authenticated(req, finance));
 	api.post("/api/finance", limited, async (req) => {

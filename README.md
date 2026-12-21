@@ -59,3 +59,12 @@ Stop development processes before applying migrations with `pnpm run setup`, the
 2. After release, use the designated guardian's simulated withdrawal. The reserved balance drops immediately. The worker records bank payout separately from the connected transfer.
 3. In a separate admin session, expand **Financial review** to inspect callback counts and differences. Simulate a chargeback on a completed capture, verify that earnings stay unchanged, reverse the chargeback and acknowledge the review.
 4. Run `pnpm test:integration` to exercise accelerated confirmation and dispute timing without changing the machine clock.
+
+## Sprint 6 · Recurring weekend service
+
+Stop the dev processes and run `pnpm run setup` before restarting with `pnpm dev`. The [five task contracts](docs/contracts/sprint-6.md) cover the new approval and funding rules.
+
+1. Use separate browser profiles for the demo homeowner, worker and guardian. Link the fictional worker and grant consent. For fallback, use Admin → Recurring service → Prepare fictional backup in the marked demo database. In a separate profile sign in as Worker with `demo-BACKUP` and `fictional-worker`. Link that child by code and grant consent too.
+2. As homeowner open Recurring service. Choose a primary and optionally a distinct backup. Try weekly leaf raking on Saturday at 10 for $50 with a $200 monthly cap. Proposing records homeowner approval. Each named worker and their designated guardian must approve the same revision.
+3. Pause, skip the next visit, then resume. Decline a primary offer to see the backup offer. Accept as backup and wait for the worker process to confirm simulated funding. Propose another series for the same time to see conflict handling. Selecting the payment attention option instead holds the visit until the homeowner uses the payment link or the funding window closes.
+4. Offers appear during eligible Denver hours. For a reproducible local walkthrough outside those hours, start with `VISIT_TEST_DAYTIME=true pnpm dev` on the marked nonproduction demo database. This pins offer time to 10 on weekends or 16 on weekdays. Funding and job clocks still advance normally. Restart without this setting to exercise expiration. The neighborhood broadcast flag defaults off.

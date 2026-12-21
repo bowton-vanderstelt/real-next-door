@@ -1,3 +1,4 @@
+import { runSchedule } from "../api/dispatch.ts";
 import { reconcile } from "../api/reconciliation.ts";
 import { deliver } from "../../packages/db/alerts.ts";
 import { runDeadlines } from "../api/deadlines.ts";
@@ -10,6 +11,7 @@ const sql = postgres(config().DATABASE_URL);
 for (;;) {
 	try {
 		await runDeadlines(sql, () => new Date());
+		await runSchedule(sql, new Date());
 		await recoverPayments(sql, new Date());
 		await reconcile(sql);
 		const ids = await drain(sql, new Date());

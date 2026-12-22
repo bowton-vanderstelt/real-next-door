@@ -54,6 +54,9 @@ importers:
       '@playwright/test':
         specifier: ^1.66.1
         version: 1.66.1
+      '@types/google.maps':
+        specifier: ^3.67.1
+        version: 3.67.1
       '@types/node':
         specifier: ^24.19.5
         version: 24.19.5
@@ -752,6 +755,9 @@ packages:
 
   '@types/cors@2.8.19':
     resolution: {integrity: sha512-mFNylyeyqN93lfe/9CSxOGREz8cpzAhH+E93xJ4xWQf62V8sQ/24reV2nyzUWM6H6Xji+GGHpkbLe7pVoUEskg==}
+
+  '@types/google.maps@3.67.1':
+    resolution: {integrity: sha512-QdE8NLNQqtcviVa9THwgLVMU1prlZtYWYcOFQzhsjRBTQgTbcvLT2mgPsa7SeLsQJToMb83pvAiEEH01AZlHWw==}
 
   '@types/node@24.19.5':
     resolution: {integrity: sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==}
@@ -1662,6 +1668,8 @@ snapshots:
   '@types/cors@2.8.19':
     dependencies:
       '@types/node': 24.19.5
+
+  '@types/google.maps@3.67.1': {}
 
   '@types/node@24.19.5':
     dependencies:

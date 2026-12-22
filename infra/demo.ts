@@ -1,8 +1,10 @@
-import { replay } from "../apps/api/weather.ts";
-import { lock } from "../apps/api/payments.ts";
 import postgres from "postgres";
+import { lock } from "../apps/api/payments.ts";
+import { replay } from "../apps/api/weather.ts";
 import { config, requireDemo } from "../packages/contracts/index.ts";
 import { localOnly, migrate, seed } from "../packages/db/index.ts";
+import { tour } from "./tour.ts";
+
 const settings = config();
 const action = process.argv[2];
 requireDemo(settings, action === "preflight" ? "setup" : action);
@@ -11,6 +13,11 @@ if (action !== "preflight") {
 	try {
 		await sql.begin(async (tx) => {
 			await localOnly(tx);
+			if (action === "tour") {
+				await lock(tx);
+				await tour(tx);
+				return;
+			}
 			if (action === "setup") await migrate(tx);
 			if (action === "setup" || action === "reset")
 				await seed(tx, action === "reset");

@@ -1,27 +1,27 @@
-import { safeArea, room } from "./visit-data.ts";
-import { enqueue, journal } from "./finance-data.ts";
-import type { JobCommand } from "../../packages/contracts/jobs.ts";
-import { State as S } from "../../packages/domain/index.ts";
-import { catalog } from "../../packages/domain/catalog.ts";
-import { localOnly } from "../../packages/db/index.ts";
-import { active, type Actor } from "./authority.ts";
-import { preview } from "./catalog.ts";
 import { randomUUID } from "node:crypto";
+import type { JobCommand } from "../../packages/contracts/jobs.ts";
+import { localOnly } from "../../packages/db/index.ts";
+import { catalog } from "../../packages/domain/catalog.ts";
+import { State as S } from "../../packages/domain/index.ts";
+import { type Actor, active } from "./authority.ts";
+import { preview } from "./catalog.ts";
+import { enqueue, journal } from "./finance-data.ts";
 import {
-	check,
-	next,
-	save,
-	load,
-	authority,
-	book,
-	balance,
-	options,
 	audit,
-	stop,
+	authority,
+	balance,
+	book,
+	check,
+	load,
+	next,
+	options,
 	protectJobs,
 	release,
+	save,
+	stop,
 	type Tx,
 } from "./job-data.ts";
+import { room, safeArea } from "./visit-data.ts";
 
 function approved(votes: readonly { role: string }[]) {
 	return ["HOMEOWNER", "WORKER", "GUARDIAN"].every((role) =>
@@ -40,8 +40,32 @@ export async function runJob(
 	check(await active(tx, a.id, a.neighborhood));
 	if (b.action === "post") {
 		await preview(tx, a, b.draft);
+		if (b.draftId) {
+			const [prior] =
+				await tx`delete from job_drafts where id=${b.draftId} and author=${a.id} and neighborhood=${a.neighborhood} returning content`;
+			check(prior, "STALE_DRAFT", 409);
+			if (b.post && !b.post.pin && prior.content.post?.pin)
+				b.post.pin = prior.content.post.pin;
+		}
 		const id = randomUUID();
+		if (b.saveDraft) {
+			check(b.post && !b.inviteAlias);
+			await tx`insert into job_drafts values(${id},${a.id},${a.neighborhood},${JSON.stringify({ draft: b.draft, post: b.post, cents: b.cents })}::text::jsonb)`;
+			return { id };
+		}
 		await tx`insert into jobs(id,owner_id,neighborhood,skill,service_date,hour,cents) values(${id},${a.id},${a.neighborhood},${b.draft.skill},${b.draft.date},${b.draft.hour},${b.cents})`;
+		if (b.post)
+			await tx`insert into job_posts values(${id},${b.post.title},${b.post.description},${b.post.estimate},${b.post.pin?.x ?? null},${b.post.pin?.y ?? null})`;
+		if (b.inviteAlias) {
+			const job = await load(tx, id);
+			const eligible = (await options(tx, job)).filter(
+				(m) => m.alias === b.inviteAlias,
+			);
+			check(eligible.length === 1, "NOT_ELIGIBLE", 409);
+			await tx`insert into job_invitations values(${id},${eligible[0].id},'pending')`;
+			await save(tx, job, S.Requested);
+			await audit(tx, a, id, "invite");
+		}
 		await audit(tx, a, id, b.action);
 		return { id };
 	}
@@ -71,6 +95,16 @@ export async function runJob(
 	const j = await load(tx, b.id);
 	const { owner, worker, approver, admin, party, invited, contact } =
 		await authority(tx, a, j);
+	if (b.action === "interest") {
+		check(
+			a.role === "WORKER" &&
+				!invited &&
+				[S.Posted, S.Requested].includes(j.state) &&
+				(await options(tx, j)).some((m) => m.id === a.id),
+		);
+		await tx`insert into job_interest values(${j.id},${a.id}) on conflict do nothing`;
+		return { ok: true };
+	}
 	check(party || admin || invited);
 	const id = j.id;
 	const action = b.action;
@@ -225,7 +259,9 @@ export async function runJob(
 			if (b.action === "offer") {
 				state = next(j, j.state === S.Scheduled ? "reschedule" : "offer");
 				j.revision++;
+				const [post] = await tx`select estimate from job_posts where job=${id}`;
 				const snapshot = {
+					...(post ? { postId: id, estimatedMinutes: post.estimate } : {}),
 					scope: j.skill,
 					equipment: catalog[j.skill].equipment,
 					addons: [],

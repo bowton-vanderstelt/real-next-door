@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" preserveAspectRatio="none">
+<title>Fictional neighborhood with parks and a creek</title>
+<defs><pattern id="lots" width="78" height="68" patternUnits="userSpaceOnUse" patternTransform="rotate(-14)"><rect width="78" height="68" fill="#f6edda"/><path d="M0 0H78V68" fill="none" stroke="#fffdf9" stroke-width="13"/><path d="M9 12h21v13H9zM42 12h23v13H42zM13 36h16v19H13zM38 35h28v17H38z" fill="#e9dcbf"/></pattern></defs>
+<rect width="600" height="400" fill="url(#lots)"/>
+<path fill="#c0dfac" d="M0 0h178l44 119L0 181zM600 240l-159 61 32 99h127z"/>
+<path d="M-50 277Q120 330 240 226T660 80" stroke="#a4dce5" stroke-width="38" fill="none"/>
+<path d="M-40 212L640 34M120 -40L269 440M-35 370Q272 391 462 200T670 215" stroke="#fff" stroke-width="17" fill="none"/>
+<path d="M345 -15L459 430" stroke="#fff" stroke-width="22"/><path d="M345 -15L459 430" stroke="#f8ca72" stroke-width="13"/>
+<g fill="#7bb581"><circle cx="62" cy="41" r="16"/><circle cx="143" cy="65" r="10"/><circle cx="540" cy="310" r="20"/><circle cx="564" cy="330" r="12"/></g></svg>

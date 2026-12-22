@@ -1,7 +1,7 @@
-import { Server } from "socket.io";
 import type { FastifyInstance } from "fastify";
 import type postgres from "postgres";
-import { digest, type Actor } from "./authority.ts";
+import { Server } from "socket.io";
+import { type Actor, digest } from "./authority.ts";
 import { authority, type Job } from "./job-data.ts";
 
 export function realtime(
@@ -9,6 +9,7 @@ export function realtime(
 	sql: postgres.Sql,
 	origin: string | undefined,
 	prod: boolean,
+	cookieName: string,
 ) {
 	const io = new Server(api.server, {
 		transports: ["websocket"],
@@ -36,9 +37,8 @@ export function realtime(
 	io.use(async (socket, next) => {
 		try {
 			const hash = digest(
-				api.parseCookie(socket.handshake.headers.cookie ?? "")[
-					"__Host-bowton"
-				] ?? "",
+				api.parseCookie(socket.handshake.headers.cookie ?? "")[cookieName] ??
+					"",
 			);
 			const current = await subscriptions(hash);
 			if (!current) return next(Error("Unauthorized"));

@@ -143,9 +143,15 @@ export default function Community() {
 		<main className="community">
 			<header>
 				<Link href="/">BowTon Jobs</Link>
-				<span>Simulation · {d?.role}</span>
+				<span>Demo · {d?.role === "WORKER" ? "Helper" : d?.role}</span>
 			</header>
-			<h1>Neighborhood</h1>
+			<h1>
+				{admin
+					? "Moderation & photos"
+					: d?.flags.feed
+						? "What's happening in " + d.area.replace(" Demo", "")
+						: "Neighborhood"}
+			</h1>
 			<p role="status">{notice}</p>
 			{!d ? (
 				<p>
@@ -208,7 +214,7 @@ export default function Community() {
 												}}
 											>
 												<label>
-													Search services, workers or posts
+													Search services, helpers or posts
 													<input
 														name="query"
 														maxLength={64}

@@ -33,7 +33,7 @@ Use pnpm demo:reset to replace mutable fixture data in the marked local database
 
 ## Sprint 1 identity simulation
 
-Use http://localhost:3000 in local development. Choose Worker and create a link code. Switch to Guardian, enter the code, confirm the fictional child and grant consent. Open Homeowner in a separate browser profile to check visibility before and after revocation. The Homeowner account also has the Guardian role for testing additional links. Admin can review requests for the second synthetic polygon and suspend memberships.
+Use http://localhost:3000 in local development. Choose Explore the demo, then Profile → Preview as → Helper. Return to Profile and create a link code. Switch to Guardian via Profile, reopen Profile, enter the code, confirm the fictional child and grant consent. Open Homeowner in a separate browser profile to check visibility before and after revocation. The Homeowner account also has the Guardian role for testing additional links. Admin can review requests for the second synthetic polygon and suspend memberships.
 
 For password login use demo-WORKER with fictional-worker, demo-GUARDIAN with fictional-guardian, demo-HOMEOWNER with fictional-homeowner or demo-ADMIN with fictional-admin. These public demo fixtures are disabled in production. Never reuse their passwords. See the [Sprint 1 contract](docs/contracts/sprint-1.md).
 
@@ -41,11 +41,11 @@ For password login use demo-WORKER with fictional-worker, demo-GUARDIAN with fic
 
 After granting consent, choose Homeowner and open Compose a job. On the suggested Saturday, compare Water plants at 10:00 with Sweep a path at 10:00. The fictional worker qualifies for watering only. Try Rake leaves at 14:00 and 15:00 to see the end of the worker's shift. In Worker, open My services and availability to edit offerings, weekend slots and days off.
 
-Schedule changes persist. Job drafts stay private and disappear on reload. The neighborhood board uses fictional examples until job persistence is introduced. See the [Sprint 2 contract](docs/contracts/sprint-2.md).
+Schedule changes persist. Saved drafts persist privately under My Jobs → Drafts. Unsaved edits disappear on reload. See the [Sprint 2 contract](docs/contracts/sprint-2.md).
 
 ## Sprint 3 one-off simulation
 
-The preview remains private until you select **Post job**. Use fresh fictional data, link the worker and grant consent as in Sprint 1. In Homeowner, preview Saturday raking at 10:00 and post for $50. Invite the fictional worker. Accept as Worker, allow conversation as Guardian, then send an offer as Worker. Approve as Guardian and Homeowner and select **Simulate prepayment**.
+The preview remains private until you select **Post job**. Use fresh fictional data, link the worker and grant consent as in Sprint 1. In Homeowner, preview Saturday raking at 10:00 and post for $50. Invite the fictional worker. Accept as Worker, allow conversation as Guardian, then send an offer as Worker. Approve as Guardian and Homeowner and select **Pay (simulated)**.
 
 Use **Simulate scheduled start** as Worker for an immediate demo, finish and confirm as Homeowner. The worker earns $45. A designated guardian can simulate withdrawal. Separate posted jobs can demonstrate cancellation before start or dispute after start. For a partial settlement enter a $20 gross award as Admin. All amounts are fictional.
 
@@ -96,3 +96,15 @@ and start with `LOCAL_MAILPIT=true LOCAL_MINIO=true pnpm dev` in development or 
 ## Sprint 9 release candidate
 
 See [the simulation runbook](docs/release.md) for image builds, locked settings, the secret checklist, accessibility coverage and feature removal. No live deployment is authorized.
+
+## Homeowner job composer
+
+Run `pnpm run setup` to apply migrations through 0017. On fresh local fixtures run `pnpm demo:tour` once for Maya, Leo, job examples, a conversation, a repeat proposal and neighborhood posts. It enables discovery flags only where unset. The tour refuses existing jobs and links. Use `pnpm demo:reset` only when you want to erase local mutable data. Reset before running the browser suite on its own fixtures.
+
+Run `pnpm dev`. Open http://localhost:3000 and select Explore the demo. Profile → Preview as switches between Homeowner, Helper, Guardian and Admin. Use My Jobs for drafts, repeat service and completed work, and Inbox for conversations and updates. Admin tools are separate. See [Option B](docs/contracts/option-b.md).
+
+Select + Post a Job to enter a title and description such as “Please rake the leaves”. Select Location, search Maple Lane or Creek bridge, zoom or drop a pin and attach. Choose Time for a weekend start hour and an estimate. Arrows, Home, End, scroll and tapping a row all select values. The reserved time remains one hour. Choose Job type and Pay, choose See who's available, invite one helper or post for any match, then review and post. Only approved vocabulary appears to others. Use fictional details throughout.
+
+No key is needed. For optional Google park autocomplete and map selection, set NEXT_PUBLIC_GOOGLE_MAPS_API_KEY in the local root .env before starting dev. Restart after changing it. Enable Maps JavaScript API and Places API (New) and restrict the public browser key to the approved local origin and APIs. Search requests when enabled go to Google. Use only public parks. Pins translate to a relative fictional grid. No real residential addresses or Google coordinates are saved. Use the demo map for reproducible picks. Keep the key unset in CI and production.
+
+Local HTTP sessions now use the bowton cookie. Sign in again after upgrading. Production retains the Secure host-only cookie. See docs/contracts/job-composer.md.

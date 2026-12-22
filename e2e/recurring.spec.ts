@@ -1,6 +1,6 @@
-import { test, expect } from "@playwright/test";
-import { visitFixture } from "./visit-fixture";
 import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+import { visitFixture } from "./visit-fixture";
 
 test("recurring weekly service, pause, skip, approved backup and funding", async ({
 	browser,
@@ -10,10 +10,10 @@ test("recurring weekly service, pause, skip, approved backup and funding", async
 		await visitFixture(browser);
 	await open(owner);
 	await owner
-		.getByLabel("Primary worker")
+		.getByLabel("Primary helper")
 		.selectOption({ label: "Fictional WORKER" });
 	await owner
-		.getByLabel("Backup worker")
+		.getByLabel("Backup helper")
 		.selectOption({ label: "Fictional Backup" });
 	expect((await new AxeBuilder({ page: owner }).analyze()).violations).toEqual(
 		[],

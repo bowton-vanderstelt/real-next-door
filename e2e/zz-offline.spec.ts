@@ -24,13 +24,22 @@ test("public offline shell isolates signed-in requests and supports keyboard nav
 		await navigator.serviceWorker.ready;
 	});
 	await page.reload();
-	await expect(page.getByText("API healthy")).toBeVisible();
+	await expect(page.getByRole("heading", { name: /Hi!/ })).toBeVisible();
 	await page.keyboard.press("Tab");
 	await expect(page.getByText("Skip to content")).toBeFocused();
 	await page.keyboard.press("Enter");
 	await expect(page.locator("#workspace")).toBeFocused();
 	const nav = page.getByRole("navigation", { name: "Main" });
-	await nav.getByText("Neighborhood").focus();
+	await expect(nav.getByRole("button")).toHaveCount(4);
+	expect(
+		await nav
+			.locator("button")
+			.evaluateAll((nodes) =>
+				nodes.every((n) => n.clientHeight >= 44 && n.clientWidth >= 44),
+			),
+	).toBeTruthy();
+	await nav.getByRole("button", { name: "Profile" }).click();
+	await page.getByText("Neighborhood & photos").focus();
 	await page.keyboard.press("Enter");
 	await expect(page.getByText("Delivery history")).toBeVisible();
 	expect(

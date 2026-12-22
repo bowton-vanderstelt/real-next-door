@@ -28,7 +28,7 @@ export function requireDemo(
 ) {
 	if (
 		settings.APP_ENV === "production" ||
-		!["reset", "storm", "advance", "role", "setup"].includes(action)
+		!["tour", "reset", "storm", "advance", "role", "setup"].includes(action)
 	)
 		throw Error("FEATURE_LOCKED_BY_DEPLOYMENT");
 }

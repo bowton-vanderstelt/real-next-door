@@ -1,7 +1,10 @@
 import "./shell.css";
 import { Shell } from "./shell";
 import "./style.css";
-export const metadata = { title: "BowTon Jobs | Neighborhood access" };
+import "./workspaces.css";
+export const metadata = {
+	title: "BowTon Jobs | Small jobs. Big opportunities.",
+};
 export default function Layout({ children }: { children: React.ReactNode }) {
 	return (
 		<html lang="en">

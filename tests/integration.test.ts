@@ -130,7 +130,9 @@ test("identity HTTP protections, session revocation and RBAC", async (t) => {
 	const first = await post("login", login);
 	assert.equal(first.statusCode, 200, first.body);
 	const raw = String(first.headers["set-cookie"]);
-	for (const flag of ["HttpOnly", "Secure", "SameSite=Strict"])
+	assert.match(raw, /^bowton=/);
+	assert.doesNotMatch(raw, /; Secure/);
+	for (const flag of ["HttpOnly", "SameSite=Strict"])
 		assert.ok(raw.includes(flag));
 	const cookie = raw.split(";")[0];
 	const second = String(
@@ -431,4 +433,51 @@ test("catalog scopes matches and protects schedules under concurrent edits", asy
 		422,
 	);
 	assert.equal((await me(worker)).listing.schedule.revision, 1);
+});
+
+test("production cookie is host-only and secure even with development fixtures", async (t) => {
+	const env: Record<string, string | undefined> = process.env;
+	const previous = env.NODE_ENV;
+	let api: Awaited<ReturnType<typeof buildApi>>;
+	try {
+		env.NODE_ENV = "production";
+		api = await buildApi(sql, settings);
+	} finally {
+		if (previous === undefined) delete env.NODE_ENV;
+		else env.NODE_ENV = previous;
+	}
+	const server = api;
+	t.after(() => server.close());
+	const response = await server.inject({
+		method: "POST",
+		url: "/api/login",
+		headers: { origin },
+		payload: {
+			user: "demo-HOMEOWNER",
+			role: "HOMEOWNER",
+			password: "fictional-homeowner",
+		},
+	});
+	const raw = String(response.headers["set-cookie"]);
+	assert.match(raw, /^__Host-bowton=/);
+	for (const flag of ["Secure", "Path=/", "SameSite=Strict", "HttpOnly"])
+		assert.ok(raw.includes(flag));
+	assert.doesNotMatch(raw, /Domain=/i);
+	const cookie = raw.split(";")[0];
+	assert.equal(
+		(
+			await server.inject({
+				url: "/api/me",
+				headers: { cookie: cookie.replace("__Host-", "") },
+			})
+		).statusCode,
+		401,
+	);
+	const logout = await server.inject({
+		url: "/api/logout",
+		method: "POST",
+		headers: { origin, cookie },
+		payload: { all: false },
+	});
+	assert.match(String(logout.headers["set-cookie"]), /^__Host-bowton=.*Secure/);
 });

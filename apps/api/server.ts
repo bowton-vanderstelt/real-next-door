@@ -215,8 +215,10 @@ export async function buildApi(
 		"/api/board/preview",
 		{ config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
 		async (req) => {
-			const d = draft.parse(req.body);
-			return authenticated(req, (tx, a) => preview(tx, a, d));
+			const { cents, ...d } = draft
+				.extend({ cents: z.int().min(1).max(100000).optional() })
+				.parse(req.body);
+			return authenticated(req, (tx, a) => preview(tx, a, d, cents));
 		},
 	);
 	api.post(

@@ -38,7 +38,7 @@ export function Finance({
 	return (
 		<details className="oversight">
 			<summary>
-				{admin ? "Financial review" : "Payment activity"} · Simulation
+				{admin ? "Financial review" : "Payment activity"} · Demo
 			</summary>
 			<p>
 				All amounts are fictional. A transfer credits a connected account. A
@@ -55,11 +55,11 @@ export function Finance({
 			))}
 			{admin && (
 				<>
-					<h3>Reconciliation queue</h3>
+					<h2>Reconciliation queue</h2>
 					{!data.queue.length && <p>No outstanding differences</p>}
 					{data.queue.map((r) => (
 						<article key={r.id}>
-							<h4>{r.reason}</h4>
+							<h3>{r.reason}</h3>
 							<p>Reference {(r.operation ?? r.job)?.slice(0, 8)}</p>
 							{!r.reason.includes("SLA") && (
 								<p>
@@ -76,7 +76,7 @@ export function Finance({
 					))}
 				</>
 			)}
-			<h3>Recent operations</h3>
+			<h2>Recent operations</h2>
 			{!data.attempts.length && <p>No payment attempts yet.</p>}
 			{data.attempts.map((p) => (
 				<article key={p.id}>

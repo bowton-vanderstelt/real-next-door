@@ -1,16 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type postgres from "postgres";
+import type { Schedule } from "../../packages/contracts/catalog.ts";
 import {
 	allowed,
 	catalog,
+	type Draft,
 	eligible,
 	nextSaturday,
-	type Draft,
 	type Skill,
 	type Slot,
 } from "../../packages/domain/catalog.ts";
-import type { Schedule } from "../../packages/contracts/catalog.ts";
-import { active, Denied, type Actor } from "./authority.ts";
+import { type Actor, active, Denied } from "./authority.ts";
+
 type Tx = postgres.TransactionSql;
 
 async function today(tx: Tx) {
@@ -115,7 +116,7 @@ export async function candidates(
 async function matches(tx: Tx, a: Actor, d: Draft, date: string) {
 	return (await candidates(tx, a, d, date)).map(({ alias }) => ({ alias }));
 }
-export async function preview(tx: Tx, a: Actor, d: Draft) {
+export async function preview(tx: Tx, a: Actor, d: Draft, price = 0) {
 	if (a.role !== "HOMEOWNER" || !(await active(tx, a.id, a.neighborhood)))
 		throw new Denied();
 	const date = await today(tx);
@@ -128,7 +129,9 @@ export async function preview(tx: Tx, a: Actor, d: Draft) {
 		throw new Denied("OUTSIDE_POLICY", 422);
 	return {
 		neighborhood: a.neighborhood,
-		workers: await matches(tx, a, d, date),
+		workers: (await candidates(tx, a, d, date, price)).map(({ alias }) => ({
+			alias,
+		})),
 	};
 }
 export async function board(tx: Tx, a: Actor) {

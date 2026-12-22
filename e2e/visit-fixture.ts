@@ -68,7 +68,16 @@ export async function visitFixture(browser: Browser) {
 	}
 	async function open(p: Page) {
 		await p.goto(origin);
-		await p.getByText("Recurring service", { exact: true }).click();
+		if (p === owner) {
+			await p.getByRole("button", { name: "My Jobs", exact: true }).click();
+			await p
+				.getByRole("button", { name: "Repeat & weather jobs", exact: true })
+				.click();
+		}
+		await p
+			.locator("summary")
+			.filter({ hasText: "Repeat & weather jobs" })
+			.click();
 	}
 	async function click(p: Page, name: string) {
 		const response = p.waitForResponse((r) =>

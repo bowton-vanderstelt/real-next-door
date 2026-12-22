@@ -40,10 +40,32 @@ export async function runJob(
 	check(await active(tx, a.id, a.neighborhood));
 	if (b.action === "post") {
 		await preview(tx, a, b.draft);
+		if (b.draftId) {
+			const [prior] =
+				await tx`delete from job_drafts where id=${b.draftId} and author=${a.id} and neighborhood=${a.neighborhood} returning content`;
+			check(prior, "STALE_DRAFT", 409);
+			if (b.post && !b.post.pin && prior.content.post?.pin)
+				b.post.pin = prior.content.post.pin;
+		}
 		const id = randomUUID();
+		if (b.saveDraft) {
+			check(b.post && !b.inviteAlias);
+			await tx`insert into job_drafts values(${id},${a.id},${a.neighborhood},${JSON.stringify({ draft: b.draft, post: b.post, cents: b.cents })}::text::jsonb)`;
+			return { id };
+		}
 		await tx`insert into jobs(id,owner_id,neighborhood,skill,service_date,hour,cents) values(${id},${a.id},${a.neighborhood},${b.draft.skill},${b.draft.date},${b.draft.hour},${b.cents})`;
 		if (b.post)
 			await tx`insert into job_posts values(${id},${b.post.title},${b.post.description},${b.post.estimate},${b.post.pin?.x ?? null},${b.post.pin?.y ?? null})`;
+		if (b.inviteAlias) {
+			const job = await load(tx, id);
+			const eligible = (await options(tx, job)).filter(
+				(m) => m.alias === b.inviteAlias,
+			);
+			check(eligible.length === 1, "NOT_ELIGIBLE", 409);
+			await tx`insert into job_invitations values(${id},${eligible[0].id},'pending')`;
+			await save(tx, job, S.Requested);
+			await audit(tx, a, id, "invite");
+		}
 		await audit(tx, a, id, b.action);
 		return { id };
 	}
@@ -73,6 +95,16 @@ export async function runJob(
 	const j = await load(tx, b.id);
 	const { owner, worker, approver, admin, party, invited, contact } =
 		await authority(tx, a, j);
+	if (b.action === "interest") {
+		check(
+			a.role === "WORKER" &&
+				!invited &&
+				[S.Posted, S.Requested].includes(j.state) &&
+				(await options(tx, j)).some((m) => m.id === a.id),
+		);
+		await tx`insert into job_interest values(${j.id},${a.id}) on conflict do nothing`;
+		return { ok: true };
+	}
 	check(party || admin || invited);
 	const id = j.id;
 	const action = b.action;

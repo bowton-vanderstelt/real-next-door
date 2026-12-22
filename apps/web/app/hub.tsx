@@ -1,5 +1,6 @@
 "use client";
 import { catalog, type Skill } from "../../../packages/domain/catalog";
+
 type Send = (data: object) => void;
 export type HubData = {
 	enabled: boolean;
@@ -48,9 +49,9 @@ export function Hub({
 }) {
 	return (
 		<div className="oversight">
-			<details>
+			<details open>
 				<summary>
-					Inbox · {d.alerts.filter((n) => !n.read_at).length} unread
+					Updates · {d.alerts.filter((n) => !n.read_at).length} unread
 				</summary>
 				<button
 					type="button"
@@ -101,7 +102,7 @@ export function Hub({
 					))}
 					{d.cases.map((c) => (
 						<article key={c.id}>
-							<h3>Authority paused · {c.child}</h3>
+							<h2>Authority paused · {c.child}</h2>
 							{c.evidence.map((l) => (
 								<p key={l.guardian}>
 									{l.guardian} · {l.designated ? "Approver" : "Observer"}
@@ -122,7 +123,7 @@ export function Hub({
 							</button>
 						</article>
 					))}
-					<h3>Moderation history</h3>
+					<h2>Moderation history</h2>
 					{!d.history.length && !d.decisions.length && <p>No decisions yet.</p>}
 					{d.history.map((h) => (
 						<p key={h.job + h.created_at}>
@@ -144,7 +145,7 @@ export function Controls({ child: c, send }: { child: Limits; send: Send }) {
 	const target = { child: c.child, version: c.version };
 	return (
 		<details className="oversight">
-			<summary>Offering approvals and safety limits</summary>
+			<summary>Safety · Services and limits</summary>
 			<p>
 				Offered skills ·{" "}
 				{c.offerings.map((s) => catalog[s].label).join(", ") || "None"}
@@ -201,7 +202,7 @@ export function Controls({ child: c, send }: { child: Limits; send: Send }) {
 							/>
 						</label>
 						<label>
-							Storm capacity
+							Most storm jobs at once
 							<input
 								type="number"
 								name="capacity"
@@ -247,7 +248,7 @@ export function Controls({ child: c, send }: { child: Limits; send: Send }) {
 					Dispute authority and pause
 				</button>
 			)}
-			<h4>Consent history</h4>
+			<h3>Consent history</h3>
 			{c.history?.map((h) => (
 				<p key={h.at}>
 					{h.at} · {h.actor} · {h.action} · {h.consent ? "Active" : "Off"}

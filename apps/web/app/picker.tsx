@@ -248,11 +248,13 @@ export function LocationPicker({
 	);
 }
 export function Wheel({
+	format,
 	label,
 	values,
 	value,
 	change,
 }: {
+	format?: (value: number) => string;
 	label: string;
 	values: number[];
 	value: number;
@@ -278,6 +280,7 @@ export function Wheel({
 				aria-label={label}
 				aria-valuemin={values[0]}
 				aria-valuemax={values.at(-1)}
+				aria-valuetext={format?.(value)}
 				aria-valuenow={value}
 				tabIndex={0}
 				onKeyDown={(e) => {
@@ -308,7 +311,7 @@ export function Wheel({
 			>
 				{values.map((n) => (
 					<div aria-hidden="true" key={n} data-selected={n === value}>
-						{n}
+						{format ? format(n) : n}
 					</div>
 				))}
 			</div>

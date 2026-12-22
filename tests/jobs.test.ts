@@ -1754,3 +1754,66 @@ test("composer keeps notes and pin off public and unfunded cards and rechecks co
 	await f.db`update guardian_policies set consent=false where child='demo-WORKER'`;
 	assert.equal((await detail(worker)).pin, undefined);
 });
+
+test("private draft publication and targeted invitation are atomic", async (t) => {
+	const f = await fixture(t);
+	await f.link();
+	await f.grant();
+	const attachment = {
+		title: "Weekend help",
+		description: "Please rake the leaves",
+		pin: { x: 723, y: 831 },
+		estimate: 45,
+	};
+	const request = {
+		action: "post",
+		cents: 5000,
+		draft: {
+			skill: "leaves",
+			date: (await f.me(owner)).listing.saturday,
+			hour: 10,
+			indoor: false,
+			equipment: "Hand rake",
+		},
+	};
+	const { id } = await f.ok(
+		f.post(owner, "jobs", { ...request, saveDraft: true, post: attachment }),
+	);
+	const view = (await f.me(owner)).work;
+	assert.equal(view.cards.length, 0);
+	assert.equal(view.drafts[0].content.post.title, attachment.title);
+	assert.equal(view.drafts[0].content.post.pin, undefined);
+	assert.deepEqual((await f.me(worker)).work.drafts, []);
+	const payload = {
+		...request,
+		draftId: id,
+		post: { ...attachment, pin: undefined },
+	};
+	assert.equal(
+		(await f.post(owner, "jobs", { ...payload, inviteAlias: "Unavailable" }))
+			.statusCode,
+		409,
+	);
+	await f.ok(
+		f.post(owner, "jobs", { ...payload, inviteAlias: "Fictional WORKER" }),
+	);
+	assert.equal((await f.me(owner)).work.drafts.length, 0);
+	const card = (await f.me(worker)).work.cards[0];
+	assert.equal(card.invited, true);
+	assert.equal(card.post.located, true);
+	assert.equal(card.post.pin, undefined);
+	assert.equal(card.state, "Requested");
+	assert.equal((await f.post(owner, "jobs", payload)).statusCode, 409);
+});
+test("interest is a signal only and acceptance still needs an invitation", async (t) => {
+	const f = await fixture(t);
+	await f.link();
+	await f.grant();
+	await f.create();
+	await f.act(worker, "interest");
+	assert.equal((await f.card()).choices[0].interested, true);
+	assert.notEqual((await f.cmd(worker, "accept")).statusCode, 200);
+	await f.invite();
+	await f.act(worker, "accept");
+	assert.equal((await f.card()).state, "Guardian review");
+});

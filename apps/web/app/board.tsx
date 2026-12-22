@@ -5,7 +5,6 @@ import {
 	type Draft,
 	type Skill,
 } from "../../../packages/domain/catalog";
-import { Composer } from "./composer";
 
 type Match = { alias: string };
 export type Listing = {
@@ -16,7 +15,7 @@ export type Listing = {
 	workers: Match[];
 	schedule: (Omit<Schedule, "action"> & { age: number }) | null;
 };
-function ScheduleForm({
+export function ScheduleForm({
 	listing,
 	send,
 }: {
@@ -85,27 +84,31 @@ function ScheduleForm({
 							</label>
 							<label>
 								From
-								<input
-									aria-label={`${label} from`}
-									type="number"
+								<select
+									aria-label={label + " from"}
 									name={`from${day}`}
-									min="9"
-									max="15"
 									defaultValue={slot?.start ?? 10}
-									required
-								/>
+								>
+									{[0, 1, 2, 3, 4, 5, 6].map((i) => (
+										<option value={i + 9} key={i + 9}>
+											{i + 9}:00
+										</option>
+									))}
+								</select>
 							</label>
 							<label>
 								Until
-								<input
-									aria-label={`${label} until`}
-									type="number"
+								<select
+									aria-label={label + " to"}
 									name={`to${day}`}
-									min="10"
-									max="16"
 									defaultValue={slot?.end ?? 12}
-									required
-								/>
+								>
+									{[0, 1, 2, 3, 4, 5, 6].map((i) => (
+										<option value={i + 10} key={i + 9}>
+											{i + 10}:00
+										</option>
+									))}
+								</select>
 							</label>
 						</div>
 					);
@@ -124,48 +127,5 @@ function ScheduleForm({
 				<button type="submit">Save services</button>
 			</form>
 		</details>
-	);
-}
-
-export function Board({
-	listing,
-	owner,
-	publish,
-	send,
-}: {
-	listing: Listing;
-	owner: boolean;
-	publish: (data: object) => Promise<boolean>;
-	send: (data: Schedule) => void;
-}) {
-	return (
-		<div className="board">
-			<h3>Neighborhood job board</h3>
-			<p>{listing.neighborhood} · Denver time</p>
-			{owner ? (
-				<Composer
-					publish={publish}
-					key={listing.services.join()}
-					listing={listing}
-				/>
-			) : (
-				<ScheduleForm
-					key={listing.schedule?.revision}
-					listing={listing}
-					send={send}
-				/>
-			)}
-			<h4>{owner ? "Example jobs" : "Matching example jobs"}</h4>
-			{listing.items.length === 0 && <p>No matching jobs right now.</p>}
-			<ul>
-				{listing.items.map((item) => (
-					<li key={item.skill}>
-						<b>{catalog[item.skill].label}</b> · {item.equipment}
-						<br />
-						{item.date} at {item.hour}:00 · 1 hour · {listing.neighborhood}
-					</li>
-				))}
-			</ul>
-		</div>
 	);
 }

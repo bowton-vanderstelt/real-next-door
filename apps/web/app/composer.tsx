@@ -36,20 +36,41 @@ function Icon({ name }: { name: Tool }) {
 		</svg>
 	);
 }
+export type Saved = {
+	id: string;
+	located: boolean;
+	content: {
+		draft: Draft;
+		cents: number;
+		post: { title: string; description: string; estimate: number };
+	};
+};
 export function Composer({
+	initial,
+	preferred,
+	saved,
 	listing,
 	publish,
 }: {
+	initial?: Skill;
+	preferred?: string;
+	saved?: Saved;
 	listing: Listing;
 	publish: (data: object) => Promise<boolean>;
 }) {
-	const [skill, setSkill] = useState<Skill>(listing.services[0]);
-	const [date, setDate] = useState(listing.saturday),
-		[hour, setHour] = useState(10),
-		[estimate, setEstimate] = useState(60);
-	const [title, name] = useState(""),
-		[description, describe] = useState(""),
-		[price, pay] = useState("50");
+	const [skill, setSkill] = useState<Skill>(
+		saved?.content.draft.skill ?? initial ?? listing.services[0],
+	);
+	const [date, setDate] = useState(
+			saved?.content.draft.date ?? listing.saturday,
+		),
+		[hour, setHour] = useState(saved?.content.draft.hour ?? 10),
+		[estimate, setEstimate] = useState(saved?.content.post.estimate ?? 60);
+	const [title, name] = useState(saved?.content.post.title ?? ""),
+		[description, describe] = useState(saved?.content.post.description ?? ""),
+		[price, pay] = useState(String((saved?.content.cents ?? 5000) / 100));
+	const [review, confirm] = useState(false),
+		[invite, select] = useState<string>();
 	const [feedback, feedbackText] = useState("");
 	const [pin, locate] = useState<Pin>();
 	const [tool, open] = useState<Tool>();
@@ -66,7 +87,10 @@ export function Composer({
 		fetch("/api/board/preview", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(draft),
+			body: JSON.stringify({
+				...draft,
+				cents: Math.round(Number(price) * 100),
+			}),
 			signal: controller.signal,
 		})
 			.then(async (res) => {
@@ -82,7 +106,7 @@ export function Composer({
 					setMessage("Select a future weekend during service hours.");
 			});
 		return () => controller.abort();
-	}, [draft, listing]);
+	}, [draft, listing, price]);
 	if (!listing.services.length) return <p>No services available.</p>;
 	const rule = catalog[skill];
 	const request = {
@@ -104,7 +128,32 @@ export function Composer({
 				new Date(),
 			),
 		);
-	const shown = draft ? matches : listing.workers;
+	const days = Array.from({ length: 16 }, (_, i) =>
+		new Date(
+			Date.parse(listing.saturday) +
+				86400000 * (Math.floor(i / 2) * 7 + (i % 2)),
+		)
+			.toISOString()
+			.slice(0, 10),
+	);
+	if (date && !days.includes(date)) days.push(date);
+	function submit(saveDraft = false) {
+		return publish({
+			action: "post",
+			draft: request,
+			cents,
+			post: { title, description, pin, estimate },
+			inviteAlias: saveDraft ? undefined : invite,
+			saveDraft,
+			draftId: saved?.id,
+		});
+	}
+	function back() {
+		setDraft(null);
+		setMessage("");
+		confirm(false);
+		select(undefined);
+	}
 	const labels = {
 		Category: rule.label,
 		Time: `${new Date(`${date}T12:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${hour}:00 · ${estimate} min`,
@@ -115,15 +164,83 @@ export function Composer({
 		dialog.current?.close();
 		open(undefined);
 	}
+	if (draft)
+		return (
+			<article className="flow">
+				<button
+					type="button"
+					onClick={() => (review ? confirm(false) : back())}
+				>
+					Back
+				</button>
+				<small> Step {review ? 3 : 2} of 3</small>
+				<h1>{review ? "Looks good?" : "See who's available"}</h1>
+				<strong>{title || labels.Category}</strong>
+				<p>{description}</p>
+				<p>
+					{labels.Category} · {labels.Time} · {labels.Pay}
+				</p>
+				<div className="areaMap" />
+				<p>{labels.Location} · Neighborhood only</p>
+				{review ? (
+					<>
+						<p>{invite ? "Invite " + invite : "Open to matching helpers"}</p>
+						<button type="button" className="sun" onClick={() => submit()}>
+							Post job
+						</button>
+					</>
+				) : message ? (
+					<p role="status">{message}</p>
+				) : (
+					<>
+						{preferred && !matches.some((m) => m.alias === preferred) && (
+							<p>{preferred} is unavailable for this time.</p>
+						)}
+						{!matches.length && <p>No helpers available</p>}
+						{matches.map(({ alias }) => (
+							<article key={alias}>
+								<b className="avatar">{alias[0]}</b>
+								<strong>{alias}</strong>
+								<p>{labels.Category} · Available for this hour</p>
+								<button
+									type="button"
+									onClick={() => {
+										select(alias);
+										confirm(true);
+									}}
+								>
+									Invite {alias}
+								</button>
+							</article>
+						))}
+						<button
+							type="button"
+							className="sun"
+							onClick={() => {
+								select(undefined);
+								confirm(true);
+							}}
+						>
+							Post for any matching helper
+						</button>
+					</>
+				)}
+			</article>
+		);
 	return (
 		<>
+			<small>Step 1 of 3</small>
+			<h1>Write your post</h1>
 			<div className="postBox">
 				<header>
 					<div className="byline">
 						<b className="avatar">H</b>
 						<div>
-							<b>Homeowner</b>
-							<small>{listing.neighborhood} · Neighbors only</small>
+							<b>
+								Posting as Homeowner ·{" "}
+								{listing.neighborhood.replace(" Demo", "")}
+							</b>
+							<small>Neighbors only</small>
 						</div>
 					</div>
 					<small>New job</small>
@@ -161,7 +278,9 @@ export function Composer({
 							<Icon name={k} />
 							{labels[k]}
 							{k === "Location" && (
-								<small>{pin ? "Private pin attached" : "Area only"}</small>
+								<small>
+									{pin || saved?.located ? "Private pin attached" : "Area only"}
+								</small>
 							)}
 						</button>
 					))}
@@ -171,11 +290,11 @@ export function Composer({
 						<button
 							key={k}
 							type="button"
-							aria-label={k}
+							aria-label={k === "Category" ? "Job type" : k}
 							onClick={() => open(k)}
 						>
 							<Icon name={k} />
-							{k}
+							{k === "Category" ? "Job type" : k}
 						</button>
 					))}
 				</div>
@@ -188,34 +307,16 @@ export function Composer({
 							setMessage("Checking eligibility…");
 						}}
 					>
-						Preview matches
+						See who's available
 					</button>
 					<button
 						type="button"
-						className="attach"
-						disabled={!valid || !!message}
+						disabled={!valid}
 						onClick={async () => {
-							const ok = await publish({
-								action: "post",
-								draft: request,
-								cents,
-								post: { title, description, pin, estimate },
-							});
-							feedbackText(
-								ok
-									? `Posted to ${listing.neighborhood}`
-									: "Could not publish. Check your service, date and pay.",
-							);
-							if (ok) {
-								name("");
-								describe("");
-								locate(undefined);
-								setDraft(null);
-								setMessage("");
-							}
+							if (!(await submit(true))) feedbackText("Check date and price.");
 						}}
 					>
-						Post job
+						Save draft
 					</button>
 				</div>
 				<div aria-live="polite">{feedback}</div>
@@ -230,19 +331,28 @@ export function Composer({
 					onCancel={() => open(undefined)}
 				>
 					<header>
-						<h3 id="pickerHeading">{tool}</h3>
+						<h2 id="pickerHeading">
+							{tool === "Category" ? "Job type" : tool}
+						</h2>
 						<button type="button" aria-label="Close picker" onClick={close}>
 							×
 						</button>
 					</header>
 					{tool === "Location" && (
-						<LocationPicker
-							initial={pin}
-							apply={(point) => {
-								locate(point);
-								close();
-							}}
-						/>
+						<>
+							<p>
+								Only the helper you hire will see the exact spot, after guardian
+								approval and payment.
+							</p>
+							<small>Authorized guardians can also see it for safety.</small>
+							<LocationPicker
+								initial={pin}
+								apply={(point) => {
+									locate(point);
+									close();
+								}}
+							/>
+						</>
 					)}
 					{tool === "Category" && (
 						<>
@@ -301,6 +411,21 @@ export function Composer({
 							</label>
 							<div className="wheels">
 								<Wheel
+									label="Day"
+									values={days.map((_, i) => i)}
+									format={(i) =>
+										new Date(days[i] + "T12:00").toLocaleDateString("en-US", {
+											weekday: "short",
+											day: "numeric",
+										})
+									}
+									value={Math.max(0, days.indexOf(date))}
+									change={(i) => {
+										setDate(days[i]);
+										back();
+									}}
+								/>
+								<Wheel
 									label="Start hour"
 									values={Array.from(
 										{ length: rule.closes - rule.opens },
@@ -332,26 +457,6 @@ export function Composer({
 					)}
 				</dialog>
 			</div>
-			<article aria-live="polite">
-				<h3>{draft ? "My draft" : "Sample request"}</h3>
-				<p>
-					{draft ? labels.Category : catalog[listing.services[0]].label} ·{" "}
-					{draft?.date ?? listing.saturday} at {draft?.hour ?? 10}:00 ·{" "}
-					{listing.neighborhood}
-				</p>
-				{message ? (
-					<p>{message}</p>
-				) : (
-					<>
-						<h4>Eligible workers</h4>
-						{shown.length ? (
-							shown.map((w) => <p key={w.alias}>{w.alias}</p>)
-						) : (
-							<p>No workers visible</p>
-						)}
-					</>
-				)}
-			</article>
 		</>
 	);
 }

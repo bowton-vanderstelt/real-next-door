@@ -52,16 +52,27 @@ export async function dashboard(tx: Tx, a: Actor) {
 			owner && open
 				? await tx`select worker from job_invitations where job=${j.id} and status='pending'`
 				: [];
+		const interests = open
+			? await tx`select helper from job_interest where job=${j.id} and (${owner} or helper=${a.id})`
+			: [];
+		const [helper] =
+			j.worker && contact
+				? await tx`select alias from users where id=${worker ? j.owner_id : j.worker}`
+				: [];
 		const choices = owner
 			? matches
 					.filter((w) => !pending.some((i) => i.worker === w.id))
-					.map(({ alias, candidate }) => ({ alias, candidate }))
+					.map(({ alias, candidate, id }) => ({
+						alias,
+						candidate,
+						interested: interests.some((i) => i.helper === id),
+					}))
 			: [];
 		const hidden =
 			await tx`select 1 from moderation_actions m join reports r on r.id=m.report where r.job=${j.id} and m.hide`;
 		const messages =
 			admin || (party && contact && !hidden.length)
-				? await tx`select seq,role,preset,(select count(*)::int from thread_reads r where r.job=m.job and r.seq>=m.seq and reader<>m.sender) as readers from job_messages m where job=${j.id} order by seq`
+				? await tx`select seq,role,preset,sender<>${a.id} and not exists(select from thread_reads where job=m.job and reader=${a.id} and seq>=m.seq) as unread,(select count(*)::int from thread_reads r where r.job=m.job and r.seq>=m.seq and reader<>m.sender) as readers from job_messages m where job=${j.id} order by seq`
 				: [];
 		const votes =
 			await tx`select role from job_votes where job=${j.id} and revision=${j.revision} order by role`;
@@ -97,6 +108,8 @@ export async function dashboard(tx: Tx, a: Actor) {
 							located: post.located,
 						}
 					: null,
+			alias: helper?.alias,
+			interested: interests.some((i) => i.helper === a.id),
 			frozen: j.frozen,
 			pendingText,
 			child: guardian ? j.worker : null,
@@ -128,6 +141,10 @@ export async function dashboard(tx: Tx, a: Actor) {
 		});
 	}
 	return {
+		drafts:
+			a.role === "HOMEOWNER"
+				? await tx`select id,content #- '{post,pin}' as content, (content#>'{post,pin}') is not null as located from job_drafts where author=${a.id} and neighborhood=${a.neighborhood}`
+				: [],
 		cards,
 		wallets,
 		available: a.role === "WORKER" ? await balance(tx, a.id) : null,

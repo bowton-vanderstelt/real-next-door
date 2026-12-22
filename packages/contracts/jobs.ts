@@ -22,12 +22,19 @@ export const concerns = [
 ] as const;
 export const jobCommand = z.discriminatedUnion("action", [
 	z.strictObject({
+		action: z.literal("interest"),
+		...ref,
+	}),
+	z.strictObject({
 		action: z.literal("report"),
 		...ref,
 		reason: z.enum(concerns).optional(),
 	}),
 	z.strictObject({
 		action: z.literal("post"),
+		inviteAlias: z.string().min(1).max(100).optional(),
+		saveDraft: z.boolean().optional(),
+		draftId: z.uuid().optional(),
 		draft,
 		cents,
 		post: z

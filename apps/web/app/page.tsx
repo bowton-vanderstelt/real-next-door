@@ -10,29 +10,13 @@ export default async function Page() {
 	const ok = data?.status === "ok" && data.simulation === true;
 	return (
 		<main>
-			<header>
-				<strong>BowTon Jobs</strong>
-				<span>Simulation</span>
-			</header>
 			<Identity
+				healthy={ok}
 				apiPort={Number(process.env.API_PORT || 4000)}
 				demo={["development", "test", "demo"].includes(
 					process.env.APP_ENV ?? "",
 				)}
 			/>
-			<section>
-				<p>Service health</p>
-				<h2>
-					<i data-ok={ok} />
-					API {ok ? "healthy" : "unavailable"}
-				</h2>
-				<p>
-					{ok
-						? "The web app can reach the local API."
-						: "Check the API process and reload this page."}
-				</p>
-			</section>
-			<footer>Small jobs. Big opportunities.</footer>
 		</main>
 	);
 }

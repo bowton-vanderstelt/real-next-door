@@ -1,8 +1,8 @@
 "use client";
-import { explain, type Rule } from "../../../packages/domain/weather";
 import { useState } from "react";
 import { catalog, type Skill } from "../../../packages/domain/catalog";
 import { addDays } from "../../../packages/domain/recurrence";
+import { explain, type Rule } from "../../../packages/domain/weather";
 
 type Candidate = { candidate: string; alias: string };
 type Evidence = {
@@ -102,7 +102,7 @@ export function Recurring({
 			className="oversight"
 			onToggle={(event) => setExpanded(event.currentTarget.open)}
 		>
-			<summary>Recurring service</summary>
+			<summary>Repeat & weather jobs</summary>
 			<p>
 				One-hour weekend visits · Denver time · Simulated prepayment per
 				accepted visit
@@ -120,7 +120,13 @@ export function Recurring({
 								"minimumTemperature",
 								"snowDepth",
 							].map((m) => (
-								<option key={m}>{m}</option>
+								<option key={m} value={m}>
+									{m === "snowfall"
+										? "Only when it snows"
+										: m === "rainfall"
+											? "Only when it rains"
+											: m}
+								</option>
 							))}
 						</select>
 					</label>
@@ -202,7 +208,7 @@ export function Recurring({
 						<fieldset>
 							<legend>{edit ? "Revise future visits" : "Plan a series"}</legend>
 							<label>
-								Primary worker
+								Primary helper
 								<select
 									name="primary"
 									required
@@ -212,7 +218,7 @@ export function Recurring({
 								</select>
 							</label>
 							<label>
-								Backup worker
+								Backup helper
 								<select
 									name="backup"
 									defaultValue={edit?.team.find((w) => w.backup)?.candidate}
@@ -242,12 +248,12 @@ export function Recurring({
 								</select>
 							</label>
 							<label>
-								Weather trigger instead of calendar repeat
+								Weather trigger or schedule
 								<select
 									name="metric"
 									defaultValue={edit?.weather?.metric ?? ""}
 								>
-									<option value="">Calendar only</option>
+									<option value="">Repeat every week</option>
 									{[
 										"snowfall",
 										"rainfall",
@@ -255,50 +261,68 @@ export function Recurring({
 										"minimumTemperature",
 										"snowDepth",
 									].map((m) => (
-										<option key={m}>{m}</option>
+										<option key={m} value={m}>
+											{m === "snowfall"
+												? "Only when it snows"
+												: m === "rainfall"
+													? "Only when it rains"
+													: m}
+										</option>
 									))}
 								</select>
 							</label>
-							<label>
-								Comparison
-								<select name="operator" defaultValue={edit?.weather?.operator}>
-									<option value="GTE">At least (≥)</option>
-									<option value="GT">More than (&gt;)</option>
-								</select>
-							</label>
-							<label>
-								Threshold (inches, mph or °F)
-								<input
-									type="number"
-									name="threshold"
-									step="any"
-									min="0.001"
-									defaultValue={edit?.weather?.threshold ?? 3}
-									required
-								/>
-							</label>
-							<label>
-								Window hours
-								<input
-									type="number"
-									name="window"
-									min="1"
-									max="12"
-									defaultValue={edit?.weather?.hours ?? 12}
-									required
-								/>
-							</label>
-							<label>
-								Cooldown hours
-								<input
-									type="number"
-									name="cooldown"
-									min="0"
-									max="720"
-									defaultValue={edit?.weather?.cooldown ?? 0}
-									required
-								/>
-							</label>
+							{!edit && (
+								<p>
+									Default weather rule · When 3+ inches of snow or rain falls in
+									12 hours.
+								</p>
+							)}
+							<details>
+								<summary>More options · Weather rules</summary>
+								<label>
+									Comparison
+									<select
+										name="operator"
+										defaultValue={edit?.weather?.operator}
+									>
+										<option value="GTE">At least (≥)</option>
+										<option value="GT">More than (&gt;)</option>
+									</select>
+								</label>
+								<label>
+									Threshold (inches, mph or °F)
+									<input
+										type="number"
+										name="threshold"
+										step="any"
+										min="0.001"
+										defaultValue={edit?.weather?.threshold ?? 3}
+										required
+									/>
+								</label>
+								<label>
+									Window hours
+									<input
+										type="number"
+										name="window"
+										min="1"
+										max="12"
+										defaultValue={edit?.weather?.hours ?? 12}
+										required
+									/>
+								</label>
+								<label>
+									Cooldown hours
+									<input
+										type="number"
+										name="cooldown"
+										min="0"
+										max="720"
+										defaultValue={edit?.weather?.cooldown ?? 0}
+										required
+									/>
+								</label>
+							</details>
 							<label>
 								Repeat
 								<select name="cadence" defaultValue={edit?.cadence}>
@@ -395,11 +419,23 @@ export function Recurring({
 				);
 				return (
 					<article key={p.id}>
-						<h3>
-							{catalog[p.skill].label} · {p.weather ? "Weather" : p.cadence} ·{" "}
-							{p.status}
-						</h3>
+						<h2>
+							{catalog[p.skill].label} ·{" "}
+							{p.weather
+								? "Weather"
+								: p.cadence === "weekly"
+									? "Every " +
+										new Date(p.first + "T12:00").toLocaleDateString("en-US", {
+											weekday: "long",
+										})
+									: p.cadence}{" "}
+							· {p.hour}:00 · {p.team[0]?.alias} · {p.status}
+						</h2>
 						<p>
+							{p.occurrences.find((x) => x.status === "PLANNED")?.day &&
+								"Next visit " +
+									p.occurrences.find((x) => x.status === "PLANNED")?.day +
+									" · "}
 							{p.first} through {p.last} at {p.hour}:00 · {money(p.cents)} per
 							visit · {money(p.cap)} monthly cap · Revision {p.revision}
 						</p>
@@ -498,10 +534,10 @@ export function Recurring({
 				);
 				return (
 					<article key={o.id}>
-						<h3>
+						<h2>
 							{["", "Primary", "Backup", "Neighborhood"][o.round]} offer ·{" "}
 							{catalog[o.skill].label}
-						</h3>
+						</h2>
 						<p>
 							{o.alias} · {o.day} at {o.hour}:00 · {money(o.cents)} · Respond by{" "}
 							{new Date(o.deadline).toLocaleString("en-US", {

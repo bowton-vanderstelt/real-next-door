@@ -1,5 +1,5 @@
-import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
 import { visitFixture } from "./visit-fixture";
 
 test("weather replay respects cap, episode capacity and guardian alerts", async ({
@@ -11,7 +11,7 @@ test("weather replay respects cap, episode capacity and guardian alerts", async 
 	for (const hour of [12, 14]) {
 		await open(owner);
 		await owner
-			.getByLabel("Primary worker")
+			.getByLabel("Primary helper")
 			.selectOption({ label: "Fictional WORKER" });
 		await owner.getByLabel("Weather trigger").selectOption("snowfall");
 		await owner
@@ -34,11 +34,13 @@ test("weather replay respects cap, episode capacity and guardian alerts", async 
 	);
 	for (const p of [guardian, primary]) {
 		await open(p);
-		await p.getByText(/Inbox ·/).click();
+		await p.getByRole("button", { name: "Inbox", exact: true }).click();
+		await p.getByRole("button", { name: "Updates", exact: true }).click();
 		await expect(p.getByText(/Weather visit offered/).first()).toBeVisible({
 			timeout: 20000,
 		});
 	}
+	await open(primary);
 	const claim = async (hour: number) => {
 		const card = primary
 			.locator("article")

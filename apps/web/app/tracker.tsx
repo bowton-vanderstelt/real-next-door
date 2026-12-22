@@ -72,7 +72,7 @@ export function Tracker({ full = false }: { full?: boolean }) {
 		);
 	return (
 		<section className="tracker">
-			<h2>{d.area} · Simulation</h2>
+			<h2>{d.area.replace(" Demo", "")} · Weather</h2>
 			<p>
 				{d.dangerous
 					? "Hazard alert · work paused"

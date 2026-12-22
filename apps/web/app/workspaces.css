@@ -1,0 +1,232 @@
+.shell {
+	display: block;
+	max-width: 70rem;
+	padding: 1.5rem;
+}
+.shell main {
+	max-width: none;
+}
+.shell .account {
+	background: none;
+	border: 0;
+	padding: 0;
+	margin: 0;
+	font-size: 1rem;
+	line-height: 1.5;
+}
+.mast {
+	padding: 0 0 1rem;
+	border-bottom: 1px solid #d4ded1;
+}
+.shell .mast nav {
+	position: static;
+	flex-direction: row;
+	background: none;
+	margin: auto;
+	padding: 0;
+}
+.mast nav button {
+	border: 0;
+	background: transparent;
+	border-radius: 30px;
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	font-size: 1rem;
+}
+.mast nav button b {
+	font-size: 1.25rem;
+}
+.mast nav button:hover,
+.mast nav button[aria-current] {
+	background: #d3efcf;
+	color: #123932;
+}
+.shell .sun,
+.account .postActions button:first-child {
+	border: 0;
+	background: #ffbd45;
+	color: #332308;
+	padding: 0.85rem 1.25rem;
+	border-radius: 28px;
+	font-weight: 750;
+	box-shadow: 0 3px 0 #dfa039;
+}
+.shell .sun:hover,
+.account .postActions button:first-child:hover {
+	background: #ffda82;
+}
+.welcome {
+	background:
+		radial-gradient(circle at 91% 15%, #ffe39c 0 5%, transparent 5.2%),
+		radial-gradient(ellipse at 90% 120%, #86bd99 0 28%, transparent 28.2%),
+		radial-gradient(ellipse at 70% 110%, #acd9ad 0 35%, transparent 35.2%),
+		#d3efcf;
+	padding: clamp(1.4rem, 5vw, 4rem);
+	border-radius: 28px;
+}
+.welcome h1 {
+	max-width: 20ch;
+	line-height: 1.09;
+	margin-bottom: 1.5rem;
+	font-size: clamp(2rem, 5vw, 3.55rem);
+}
+.welcome input {
+	flex: 1 1 19rem;
+	padding: 1rem;
+	border-radius: 30px;
+	border: 0;
+	margin: 0;
+	max-width: 26rem;
+}
+.account h2 {
+	font-size: 1.45rem;
+	letter-spacing: -0.03em;
+}
+.account article,
+.account .oversight,
+.account .portfolio > details,
+.tiles button {
+	background: white;
+	border: 1px solid #dce5dc;
+	box-shadow: 0 6px 18px #12393208;
+	border-radius: 20px;
+	padding: 1.2rem;
+}
+.tiles,
+.people,
+.pair {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 1rem;
+	margin: 1.2rem 0;
+}
+.tiles button {
+	text-align: left;
+	font-size: 1.05rem;
+}
+.tiles b {
+	font-size: 1.75rem;
+	vertical-align: middle;
+}
+.tiles button:hover {
+	background: #123932;
+}
+.people article {
+	margin: 0;
+}
+.people span,
+.stage {
+	display: inline-flex;
+	padding: 0.4rem 0.65rem;
+	margin: 0.2rem;
+	background: #eff6ed;
+	border-radius: 16px;
+}
+.stage {
+	background: #fff1d4;
+	color: #73401b;
+}
+.stage[data-done="true"] {
+	background: #d3efcf;
+	color: #123932;
+}
+.pair {
+	grid-template-columns: 1fr 1fr;
+}
+.account .tracker {
+	margin: 0;
+	padding: 0;
+	border: none;
+	background: none;
+}
+.account a,
+.shell a {
+	color: #145742;
+	font-weight: 650;
+	padding: 0.6rem;
+}
+.account .board,
+.flow {
+	max-width: 44rem;
+	margin: 1rem auto;
+}
+.account .postActions {
+	flex-wrap: wrap;
+}
+.timeline li[aria-current] {
+	font-weight: bold;
+	background: #d3efcf;
+}
+.connection {
+	font-size: 0.8rem;
+	color: #41685b;
+	text-align: right;
+	margin: 0.4rem;
+}
+.filters {
+	margin-bottom: 1rem;
+}
+.filters button,
+.hours select {
+	border-radius: 24px;
+}
+.account summary {
+	color: #185643;
+}
+.account [role="status"]:empty {
+	margin: 0;
+}
+@media (max-width: 960px) {
+	.shell {
+		padding: 1rem 1rem calc(7rem + env(safe-area-inset-bottom));
+	}
+	.shell .mast nav {
+		position: fixed;
+		background: white;
+		box-shadow: 0 -4px 24px #12393216;
+		gap: 0;
+		padding: 0.5rem 0.25rem calc(0.5rem + env(safe-area-inset-bottom));
+	}
+	.shell .mast nav button {
+		font-size: 0.82rem;
+		flex-direction: column;
+		justify-content: center;
+		padding: 0.4rem;
+		gap: 2px;
+		flex: 1;
+		min-height: 54px;
+	}
+	.mast {
+		gap: 0.5rem;
+	}
+	.mast > .sun {
+		display: none;
+	}
+	.tiles,
+	.people,
+	.pair {
+		gap: 0.5rem;
+	}
+	.tiles button {
+		padding: 0.55rem;
+		font-size: 0.9rem;
+	}
+	.tiles b {
+		display: block;
+	}
+	.people,
+	.pair {
+		grid-template-columns: 1fr;
+	}
+	.welcome {
+		background: #d3efcf;
+	}
+	.welcome input {
+		width: 100%;
+		font-size: 1rem;
+	}
+	.account article {
+		padding: 0.95rem;
+	}
+}

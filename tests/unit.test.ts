@@ -275,3 +275,38 @@ test("community image validation checks real format, byte limits and metadata re
 	);
 	await assert.rejects(normalizeImage("image/png", "YWJj"));
 });
+
+import { jobCommand } from "../packages/contracts/jobs.ts";
+import { safeCopy } from "../packages/domain/post.ts";
+
+test("composer validates estimates and private grid coordinates", () => {
+	const command = {
+		action: "post",
+		draft: {
+			date: "2032-03-06",
+			hour: 10,
+			skill: "leaves",
+			indoor: false,
+			equipment: "Hand rake",
+		},
+		cents: 5000,
+	};
+	const post = {
+		title: "",
+		description: "Please rake the leaves",
+		estimate: 30,
+		pin: { x: 0, y: 1000 },
+	};
+	assert.ok(jobCommand.safeParse({ ...command, post }).success);
+	for (const invalid of [
+		{ estimate: 90 },
+		{ pin: { x: 1001, y: 0 } },
+		{ pin: { x: 1, y: 1, address: "private" } },
+	])
+		assert.ok(
+			!jobCommand.safeParse({ ...command, post: { ...post, ...invalid } })
+				.success,
+		);
+	assert.equal(safeCopy(post.description), post.description);
+	assert.equal(safeCopy("123 Fictional Road"), "");
+});

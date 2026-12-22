@@ -1,7 +1,15 @@
 "use client";
+import { useState } from "react";
+import { concerns, replies } from "../../../packages/contracts/jobs";
 import { catalog, type Skill } from "../../../packages/domain/catalog";
-import { replies, concerns } from "../../../packages/contracts/jobs";
+
 type Card = {
+	post?: {
+		title: string;
+		description: string;
+		estimate: number;
+		located: boolean;
+	} | null;
 	child: string | null;
 	frozen: boolean;
 	pendingText: { id: string; role: string; body: string }[];
@@ -39,6 +47,42 @@ export type Work = {
 	wallets: { child: string; cents: number; designated: boolean }[];
 };
 type Send = (data: object) => void;
+function PrivatePin({ id }: { id: string }) {
+	const [point, set] = useState<{ x: number; y: number } | null>();
+	return (
+		<>
+			<button
+				type="button"
+				onClick={async () => {
+					if (point) {
+						set(undefined);
+						return;
+					}
+					const data = await fetch(`/api/jobs/${id}`, { cache: "no-store" })
+						.then((r) => (r.ok ? r.json() : null))
+						.catch(() => null);
+					set(data?.pin ?? null);
+				}}
+			>
+				{point ? "Hide pin" : "View private pin"}
+			</button>
+			{point === null && <p>Pin unavailable</p>}
+			{point && (
+				<>
+					<div className="areaMap">
+						<b
+							className="mapDot"
+							style={{ left: `${point.x / 10}%`, top: `${point.y / 10}%` }}
+						/>
+					</div>
+					<small>
+						Demo grid · {point.x}, {point.y}
+					</small>
+				</>
+			)}
+		</>
+	);
+}
 function money(cents: number) {
 	return `$${(cents / 100).toFixed(2)}`;
 }
@@ -122,6 +166,28 @@ function Job({
 	const funded = c.payment === "CAPTURED";
 	return (
 		<article id={`job-${c.id}`} data-testid="job">
+			{c.post && (
+				<>
+					{c.post.title && <strong>{c.post.title}</strong>}
+					{c.post.description && (
+						<p style={{ whiteSpace: "pre-wrap" }}>{c.post.description}</p>
+					)}
+					<small>Estimate · {c.post.estimate} min</small>
+					{c.post.located && (
+						<>
+							<div className="areaMap" aria-hidden="true" />
+							<small>Approximate area · {c.neighborhood}</small>
+							{(c.worker || c.guardian) &&
+								funded &&
+								c.contact &&
+								!c.threadHidden &&
+								inState("Scheduled", "Working") && (
+									<PrivatePin key={c.version} id={c.id} />
+								)}
+						</>
+					)}
+				</>
+			)}
 			<h4>
 				{catalog[c.skill].label} · {money(c.cents)}
 			</h4>

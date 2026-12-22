@@ -96,3 +96,11 @@ and start with `LOCAL_MAILPIT=true LOCAL_MINIO=true pnpm dev` in development or 
 ## Sprint 9 release candidate
 
 See [the simulation runbook](docs/release.md) for image builds, locked settings, the secret checklist, accessibility coverage and feature removal. No live deployment is authorized.
+
+## Homeowner job composer
+
+Run `pnpm run setup` to apply migration 0016, then `pnpm dev`. Open http://localhost:3000 and select Homeowner. Use Neighborhood job board to enter a title and description such as “Please rake the leaves”. Select Location, search Maple Lane or Creek bridge, zoom or drop a pin and attach. Choose Time for a weekend start hour and an estimate. Arrows, Home, End, scroll and tapping a row all select values. The reserved time remains one hour. Choose Category and Pay, preview matches and post. Only approved vocabulary appears to others. Use fictional details throughout.
+
+No key is needed. For optional Google park autocomplete and map selection, set NEXT_PUBLIC_GOOGLE_MAPS_API_KEY in the local root .env before starting dev. Restart after changing it. Enable Maps JavaScript API and Places API (New) and restrict the public browser key to the approved local origin and APIs. Search requests when enabled go to Google. Use only public parks. Pins translate to a relative fictional grid. No real residential addresses or Google coordinates are saved. Use the demo map for reproducible picks. Keep the key unset in CI and production.
+
+Local HTTP sessions now use the bowton cookie. Sign in again after upgrading. Production retains the Secure host-only cookie. See docs/contracts/job-composer.md.

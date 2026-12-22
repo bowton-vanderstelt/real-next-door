@@ -1,11 +1,12 @@
 "use client";
-import { Recurring, type Calendar } from "./recurring";
-import { Finance, type FinancialView } from "./finance";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
-import { Hub, Controls, type HubData, type Limits } from "./hub";
-import { Jobs, type Work } from "./jobs";
 import { Board, type Listing } from "./board";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { Finance, type FinancialView } from "./finance";
+import { Controls, Hub, type HubData, type Limits } from "./hub";
+import { Jobs, type Work } from "./jobs";
+import { type Calendar, Recurring } from "./recurring";
+
 type Profile = {
 	recurring: Calendar | null;
 	finance: FinancialView | null;
@@ -126,9 +127,11 @@ export function Identity({
 			else if (path === "command" || path === "safety")
 				setNotice("Changes saved.");
 			await refresh();
+			return res.ok;
 		} catch {
 			setMe(null);
 			setNotice("Service unavailable. Reload to retry.");
+			return false;
 		} finally {
 			setBusy(false);
 		}
@@ -210,7 +213,9 @@ export function Identity({
 								data={me.recurring}
 								role={me.role}
 								saturday={me.listing?.saturday}
-								send={(data) => post("recurring", data)}
+								send={async (data) => {
+									await post("recurring", data);
+								}}
 							/>
 						)}
 						{me.finance && (

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { draft } from "./catalog";
+
 const cents = z.number().int().min(1).max(100000);
 const ref = {
 	id: z.uuid(),
@@ -25,7 +26,29 @@ export const jobCommand = z.discriminatedUnion("action", [
 		...ref,
 		reason: z.enum(concerns).optional(),
 	}),
-	z.strictObject({ action: z.literal("post"), draft, cents }),
+	z.strictObject({
+		action: z.literal("post"),
+		draft,
+		cents,
+		post: z
+			.strictObject({
+				title: z.string().trim().max(80),
+				description: z.string().trim().max(600),
+				estimate: z.union([
+					z.literal(15),
+					z.literal(30),
+					z.literal(45),
+					z.literal(60),
+				]),
+				pin: z
+					.strictObject({
+						x: z.int().min(0).max(1000),
+						y: z.int().min(0).max(1000),
+					})
+					.optional(),
+			})
+			.optional(),
+	}),
 	z.strictObject({ action: z.literal("withdraw"), child: z.string().max(64) }),
 	z.strictObject({
 		action: z.literal("invite"),

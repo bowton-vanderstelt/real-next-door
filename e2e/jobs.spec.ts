@@ -59,13 +59,38 @@ test("one-off completion, cancellation and partial settlement across four sessio
 			p.getByRole("status").filter({ hasText: "Job updated." }),
 		).toBeVisible();
 	}
-	async function schedule() {
+	async function schedule(attach = false) {
 		await owner.goto(origin);
+		if (attach) {
+			const press = (name: string) =>
+				owner.getByRole("button", { name, exact: true }).click();
+			await owner.getByLabel("Job title").fill("Weekend help");
+			await owner
+				.getByLabel("What do you need help with?")
+				.fill("Please rake the leaves");
+			await press("Location");
+			await owner.getByRole("button", { name: /^Willow Park/ }).click();
+			await press("Attach location");
+			await press("Time");
+			await owner
+				.getByRole("spinbutton", { name: "Minutes" })
+				.press("ArrowDown");
+			await press("Done");
+			await press("Pay");
+			await owner.getByLabel("Job price (USD)").fill("50.00");
+			await press("Done");
+		}
 		await owner.getByRole("button", { name: "Preview matches" }).click();
 		await action(owner, "Post job", false);
 		await expect(latest(owner)).toContainText("Posted");
 		await action(owner, "Invite Fictional WORKER", false);
 		await action(worker, "Accept invitation");
+		if (attach) {
+			await expect(latest(worker)).toContainText("Please rake the leaves");
+			await expect(latest(worker)).toContainText("45 min");
+			await expect(latest(worker)).not.toContainText("Maple Lane");
+			await expect(latest(worker)).not.toContainText("View private pin");
+		}
 		await action(guardian, "Allow conversation");
 		await action(worker, "Send offer");
 		await action(guardian, "Approve offer");
@@ -73,7 +98,12 @@ test("one-off completion, cancellation and partial settlement across four sessio
 		await action(owner, "Simulate prepayment", false);
 		await expect(latest(owner)).toContainText("Scheduled");
 	}
-	await schedule();
+	await schedule(true);
+	await worker.reload();
+	await latest(worker)
+		.getByRole("button", { name: "View private pin" })
+		.click();
+	await expect(latest(worker)).toContainText("Demo grid · 195, 240");
 	await action(worker, "Simulate scheduled start");
 	await action(worker, "Finish work", false);
 	await action(owner, "Confirm and release");

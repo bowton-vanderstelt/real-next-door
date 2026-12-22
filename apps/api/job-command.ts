@@ -1,27 +1,27 @@
-import { safeArea, room } from "./visit-data.ts";
-import { enqueue, journal } from "./finance-data.ts";
-import type { JobCommand } from "../../packages/contracts/jobs.ts";
-import { State as S } from "../../packages/domain/index.ts";
-import { catalog } from "../../packages/domain/catalog.ts";
-import { localOnly } from "../../packages/db/index.ts";
-import { active, type Actor } from "./authority.ts";
-import { preview } from "./catalog.ts";
 import { randomUUID } from "node:crypto";
+import type { JobCommand } from "../../packages/contracts/jobs.ts";
+import { localOnly } from "../../packages/db/index.ts";
+import { catalog } from "../../packages/domain/catalog.ts";
+import { State as S } from "../../packages/domain/index.ts";
+import { type Actor, active } from "./authority.ts";
+import { preview } from "./catalog.ts";
+import { enqueue, journal } from "./finance-data.ts";
 import {
-	check,
-	next,
-	save,
-	load,
-	authority,
-	book,
-	balance,
-	options,
 	audit,
-	stop,
+	authority,
+	balance,
+	book,
+	check,
+	load,
+	next,
+	options,
 	protectJobs,
 	release,
+	save,
+	stop,
 	type Tx,
 } from "./job-data.ts";
+import { room, safeArea } from "./visit-data.ts";
 
 function approved(votes: readonly { role: string }[]) {
 	return ["HOMEOWNER", "WORKER", "GUARDIAN"].every((role) =>
@@ -42,6 +42,8 @@ export async function runJob(
 		await preview(tx, a, b.draft);
 		const id = randomUUID();
 		await tx`insert into jobs(id,owner_id,neighborhood,skill,service_date,hour,cents) values(${id},${a.id},${a.neighborhood},${b.draft.skill},${b.draft.date},${b.draft.hour},${b.cents})`;
+		if (b.post)
+			await tx`insert into job_posts values(${id},${b.post.title},${b.post.description},${b.post.estimate},${b.post.pin?.x ?? null},${b.post.pin?.y ?? null})`;
 		await audit(tx, a, id, b.action);
 		return { id };
 	}
@@ -225,7 +227,9 @@ export async function runJob(
 			if (b.action === "offer") {
 				state = next(j, j.state === S.Scheduled ? "reschedule" : "offer");
 				j.revision++;
+				const [post] = await tx`select estimate from job_posts where job=${id}`;
 				const snapshot = {
+					...(post ? { postId: id, estimatedMinutes: post.estimate } : {}),
 					scope: j.skill,
 					equipment: catalog[j.skill].equipment,
 					addons: [],

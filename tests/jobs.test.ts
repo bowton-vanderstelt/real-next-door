@@ -95,9 +95,17 @@ async function fixture(t: TestContext) {
 			}),
 		);
 	let id = "";
-	const create = async () => {
-		id = (await ok(post(owner, "jobs", { action: "post", draft, cents: 5000 })))
-			.id;
+	const create = async (attachment?: object) => {
+		id = (
+			await ok(
+				post(owner, "jobs", {
+					action: "post",
+					draft,
+					cents: 5000,
+					post: attachment,
+				}),
+			)
+		).id;
 		return id;
 	};
 	const card = async (role = owner) =>
@@ -1709,4 +1717,40 @@ test("community channels fan out once, wait for quiet hours, recheck SMS and sup
 		(await rows()).filter((r) => r.status === "suppressed").length,
 		2,
 	);
+});
+test("composer keeps notes and pin off public and unfunded cards and rechecks consent", async (t) => {
+	const f = await fixture(t);
+	await f.link();
+	await f.grant();
+	const pin = { x: 371, y: 819 };
+	const id = await f.create({
+		title: "Rake leaves",
+		description: "123 Imaginary Road",
+		pin,
+		estimate: 45,
+	});
+	const detail = async (role: string) =>
+		(
+			await f.api.inject({
+				url: `/api/jobs/${id}`,
+				headers: { cookie: f.cookies[role] },
+			})
+		).json();
+	const publicCard = await f.card(worker);
+	assert.equal(publicCard.post.title, "Rake leaves");
+	assert.equal(publicCard.post.estimate, 45);
+	assert.doesNotMatch(JSON.stringify(publicCard), /Imaginary|371,|819}|pin_x/);
+	await f.invite();
+	await f.act(worker, "accept");
+	await f.act(guardian, "allow");
+	await f.act(worker, "offer", f.offer);
+	await f.act(owner, "agree");
+	await f.act(guardian, "agree");
+	assert.equal((await detail(worker)).pin, undefined);
+	await f.act(owner, "pay");
+	for (const role of [worker, guardian])
+		assert.deepEqual((await detail(role)).pin, pin);
+	assert.equal((await f.card(worker)).pin, undefined);
+	await f.db`update guardian_policies set consent=false where child='demo-WORKER'`;
+	assert.equal((await detail(worker)).pin, undefined);
 });

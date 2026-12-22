@@ -23,7 +23,7 @@ import { board, preview, saveSchedule } from "./catalog.ts";
 import { community, imageBytes, mutate, tracker } from "./community.ts";
 import { timing } from "./dispatch.ts";
 import { runJob } from "./job-command.ts";
-import { protectJobs } from "./job-data.ts";
+import { load, options, protectJobs } from "./job-data.ts";
 import { dashboard } from "./job-view.ts";
 import { processAttempt } from "./payments.ts";
 import { realtime } from "./realtime.ts";
@@ -39,13 +39,14 @@ export async function buildApi(
 	const api = Fastify({ bodyLimit: 4096 });
 	const prod = settings.APP_ENV === "production";
 	const origin = prod ? process.env.WEB_ORIGIN : "http://localhost:3000";
-	const options = {
+	const secure = prod || process.env.NODE_ENV === "production";
+	const cookieOptions = {
 		httpOnly: true,
 		sameSite: "strict",
-		secure: true,
+		secure,
 		path: "/",
 	} as const;
-	const key = "__Host-bowton";
+	const key = secure ? "__Host-bowton" : "bowton";
 	const token = (req: FastifyRequest) => digest(req.cookies[key] ?? "");
 	const limited = {
 		config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
@@ -76,7 +77,7 @@ export async function buildApi(
 							: "INVALID_REQUEST",
 		});
 	});
-	realtime(api, sql, origin, prod);
+	realtime(api, sql, origin, prod, key);
 	api.get("/health", () => health.parse({ status: "ok", simulation: true }));
 	async function issue(
 		req: FastifyRequest,
@@ -91,7 +92,7 @@ export async function buildApi(
 				await tx`insert into sessions select ${digest(secret)},user_id,role,now()+interval '8 hours' from user_roles where user_id=${id} and role=${selected} returning role`;
 			if (!session) throw new Denied();
 		});
-		res.setCookie(key, secret, { ...options, maxAge: 28800 });
+		res.setCookie(key, secret, { ...cookieOptions, maxAge: 28800 });
 		return { ok: true };
 	}
 	async function authenticated<T>(
@@ -101,7 +102,10 @@ export async function buildApi(
 		return sql.begin(async (tx) => {
 			// Order policy changes, pair-wide interventions and monetary commands in the
 			// single demo database. Acquire before session and job locks to avoid inversion.
-			if (req.method === "POST" && req.url !== "/api/board/preview")
+			if (
+				(req.method === "POST" && req.url !== "/api/board/preview") ||
+				req.url.startsWith("/api/jobs/")
+			)
 				await tx`select pg_advisory_xact_lock(71003)`;
 			const [a] = await tx<
 				Actor[]
@@ -141,7 +145,7 @@ export async function buildApi(
 		await authenticated(req, async (tx, a) => {
 			await tx`delete from sessions where token_hash=${token(req)} or (${all} and user_id=${a.id})`;
 		});
-		res.clearCookie(key, options);
+		res.clearCookie(key, cookieOptions);
 		return { ok: true };
 	});
 	api.get("/api/me", async (req) =>
@@ -257,6 +261,22 @@ export async function buildApi(
 			if (!(await active(tx, a.id, a.neighborhood))) throw new Denied();
 			const card = (await dashboard(tx, a)).cards.find((c) => c.id === id);
 			if (!card) throw new Denied("NOT_FOUND", 404);
+			if (
+				card.post?.located &&
+				(card.worker || card.guardian) &&
+				card.contact &&
+				!card.threadHidden &&
+				card.payment === "CAPTURED" &&
+				["Scheduled", "Working"].includes(card.state)
+			) {
+				const [pin] =
+					await tx`select p.pin_x x,p.pin_y y from job_posts p join jobs j on j.id=p.job join guardian_policies g on g.child=j.worker join service_categories c on c.skill=j.skill where j.id=${id} and j.version=${card.version} and c.enabled and g.local_scope and j.skill=any(g.categories) and j.cents<=g.max_price and neighbor(j.worker,j.owner_id) and neighbor(${a.id},j.owner_id)`;
+				if (pin) {
+					const job = await load(tx, id);
+					if ((await options(tx, job, true)).some((w) => w.id === job.worker))
+						return { ...card, pin };
+				}
+			}
 			return card;
 		}),
 	);

@@ -1,0 +1,331 @@
+.board .postBox {
+	background: #fffef9;
+	border: 1px solid #c9dbd0;
+	box-shadow: 0 8px 26px #214d3610;
+	border-radius: 22px;
+	padding: clamp(12px, 3vw, 24px);
+	margin: 1rem 0;
+}
+.postBox header,
+.byline,
+.postActions,
+.chips,
+.postTools,
+.mapChip {
+	display: flex;
+	align-items: center;
+	gap: 0.65rem;
+}
+.postBox header,
+.postActions {
+	justify-content: space-between;
+}
+.postBox small {
+	display: block;
+	font-size: 0.82rem;
+	color: #496257;
+}
+.avatar {
+	display: grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	border-radius: 50%;
+	background: #ffdcba;
+	color: #73401b;
+}
+.postBox .postTitle,
+.postBox textarea {
+	display: block;
+	color: #163f35;
+	width: 100%;
+	background: transparent;
+	border: 0;
+	padding: 0.6rem 0.1rem;
+	font: inherit;
+	line-height: 1.45;
+	resize: vertical;
+}
+.postBox .postTitle {
+	font-weight: 700;
+	font-size: 1.3rem;
+	margin-top: 1rem;
+}
+.postBox ::placeholder {
+	color: #536b61;
+	opacity: 1;
+}
+.chips {
+	margin: 1rem 0;
+	flex-wrap: wrap;
+	gap: 0.45rem;
+}
+.chips button,
+.postTools button,
+.postActions button {
+	font-size: 0.91rem;
+	border: none;
+}
+.chips button {
+	display: flex;
+	align-items: center;
+	gap: 0.42rem;
+	background: #e3f3e9;
+	color: #164d40;
+	border-radius: 1rem;
+	padding: 0.5rem 0.7rem;
+}
+.chips .mapChip {
+	width: 100%;
+	text-align: left;
+	background: #f1f5ed;
+	flex-wrap: wrap;
+}
+.areaMap,
+.mapPaper {
+	background: url(/neighborhood.svg) center / 100% 100%;
+}
+.areaMap {
+	position: relative;
+	display: grid;
+	place-items: center;
+	border-radius: 12px;
+	width: 100%;
+	height: 88px;
+	overflow: hidden;
+}
+.areaMap:before {
+	content: "";
+	width: 64px;
+	height: 64px;
+	border-radius: 50%;
+	border: 2px dashed #266850;
+	background: #26987335;
+}
+.areaMap:has(.mapDot):before {
+	display: none;
+}
+.postTools {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0;
+	padding: 0.5rem 0;
+	border-block: 1px solid #dce7df;
+}
+.postTools button {
+	display: grid;
+	justify-items: center;
+	gap: 0.35rem;
+	padding: 0.6rem 0;
+	background: transparent;
+	font-size: clamp(0.74rem, 2.5vw, 0.9rem);
+}
+.postTools svg {
+	color: #187158;
+}
+.postTools button:first-child svg {
+	color: #b44d30;
+}
+.postTools button:nth-child(2) svg {
+	color: #6452a1;
+}
+.postActions {
+	margin-top: 1rem;
+	flex-wrap: wrap;
+}
+.postActions button {
+	padding: 0.6rem;
+	background: transparent;
+}
+.mapZoom button {
+	padding: 0;
+	box-shadow: 0 2px 4px #15332e20;
+}
+.postBox .attach {
+	background: #126249;
+	color: white;
+	border-radius: 24px;
+	border: none;
+	min-width: 7rem;
+	padding: 0.72rem 1rem;
+	margin-left: auto;
+}
+.postBox dialog {
+	width: min(29rem, 94vw);
+	border: 0;
+	color: #123932;
+	border-radius: 24px;
+	padding: 1.25rem;
+	box-sizing: border-box;
+	max-height: 90dvh;
+}
+.postBox dialog::backdrop {
+	background: #102e28a3;
+	backdrop-filter: blur(3px);
+}
+.postBox dialog header {
+	margin-bottom: 0.6rem;
+}
+.postBox dialog header button {
+	border: 0;
+	font-size: 1.4rem;
+	padding: 0;
+	background: #edf4ef;
+	color: #123932;
+	border-radius: 50%;
+}
+.postBox dialog input,
+.postBox dialog select,
+.postBox dialog .attach {
+	display: block;
+	width: 100%;
+	margin: 0.5rem 0;
+}
+.postBox .attach:hover {
+	background: #0c4132;
+	color: white;
+}
+.mapStage,
+.googleCanvas {
+	position: relative;
+	height: clamp(180px, 29vh, 280px);
+	margin: 0.8rem 0;
+}
+.mapStage .dropMap {
+	width: 100%;
+	height: 100%;
+	cursor: crosshair;
+	padding: 0;
+	position: relative;
+	overflow: hidden;
+	border: 1px solid #cadaca;
+	border-radius: 16px;
+}
+.mapPaper,
+.mapZoom,
+.mapPaper small,
+.mapDot {
+	position: absolute;
+}
+.mapPaper small {
+	white-space: nowrap;
+	transform: translate(-50%, -50%);
+	font-size: 0.72rem;
+	color: #174c37;
+	background: #ffffffed;
+	border-radius: 6px;
+	padding: 0.2rem;
+}
+.mapZoom {
+	top: 6px;
+	right: 6px;
+	display: grid;
+}
+.chips button:nth-child(2) {
+	background: #fff0d9;
+	color: #774118;
+}
+.chips button:nth-child(3) {
+	background: #efeafd;
+	color: #49387a;
+}
+.postTools button:hover,
+.chips button:hover,
+.postActions button:hover,
+.spot:hover,
+.mapZoom button:hover {
+	background: #d9eade;
+	color: #103d32;
+}
+.postBox button:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+.mapDot {
+	width: 22px;
+	height: 22px;
+	border-radius: 50% 50% 0;
+	background: #be4326;
+	border: 3px solid white;
+	transform: translate(-50%, -100%) rotate(45deg);
+	box-shadow: 2px 3px 6px #102e2840;
+}
+.postBox .spot {
+	width: 100%;
+	text-align: left;
+	border: 0;
+	border-bottom: 1px solid #e7ede7;
+	padding: 0.5rem;
+}
+.wheels {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	text-align: center;
+	gap: 12px;
+	position: relative;
+	margin-top: 1.2rem;
+}
+.wheels b {
+	display: block;
+	height: 32px;
+	font-size: 0.92rem;
+}
+.wheels:before {
+	content: "";
+	position: absolute;
+	inset: 128px 0 auto;
+	height: 48px;
+	background: #ddf0e6;
+	border-radius: 14px;
+}
+.drum {
+	position: relative;
+	height: 240px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scroll-snap-type: y mandatory;
+	scrollbar-width: none;
+	mask-image: linear-gradient(transparent, #000 38%, #000 62%, transparent);
+	padding-block: 96px;
+	cursor: pointer;
+}
+.drum div {
+	height: 48px;
+	line-height: 48px;
+	font-size: 1.55rem;
+	font-variant-numeric: tabular-nums;
+	scroll-snap-align: center;
+	color: #486358;
+}
+.drum div[data-selected="true"] {
+	font-weight: 700;
+	color: #103e32;
+}
+.wheels > div:focus-within {
+	box-shadow: 0 0 0 3px #904600;
+	border-radius: 10px;
+}
+@media (max-width: 540px) {
+	.postBox dialog {
+		margin: auto auto 0;
+		width: 100%;
+		max-width: 100%;
+		border-radius: 22px 22px 0 0;
+		padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+	}
+	.postBox header > small {
+		display: none;
+	}
+	.postActions {
+		gap: 0.15rem;
+	}
+	.postActions button {
+		font-size: 0.81rem;
+	}
+	.postBox .attach {
+		min-width: 5rem;
+	}
+	.board .postBox {
+		margin-inline: -0.6rem;
+	}
+}

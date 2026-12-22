@@ -49,7 +49,7 @@ test("homeowner sees only eligible workers for the previewed service and hour", 
 		viewport: test.info().project.use.viewport,
 	});
 	const owner = await context.newPage();
-	test.setTimeout(60000);
+	test.setTimeout(120000);
 	const click = (name: string) =>
 		page.getByRole("button", { name, exact: true }).click();
 	await page.goto("/");
@@ -66,13 +66,47 @@ test("homeowner sees only eligible workers for the previewed service and hour", 
 	await owner.getByRole("button", { name: "Homeowner", exact: true }).click();
 	const alias = owner.getByText("Fictional WORKER", { exact: true });
 	await expect(alias).toBeVisible();
+	const press = async (name: string) =>
+		owner.getByRole("button", { name, exact: true }).click();
+	await owner.getByLabel("Job title").fill("Weekend help");
+	await owner
+		.getByLabel("What do you need help with?")
+		.fill("Please rake the leaves");
+	await press("Location");
+	await owner.getByLabel("Address or cross-street").fill("Maple Lane");
+	await owner.getByRole("button", { name: /^Willow Park/ }).click();
+	await press("Zoom in");
+	await owner.getByRole("button", { name: /^Drop a pin/ }).click();
+	await expect(owner.getByText(/Private demo pin/)).toBeVisible();
+	expect((await new AxeBuilder({ page: owner }).analyze()).violations).toEqual(
+		[],
+	);
+	await press("Attach location");
+	await expect(owner.getByText("Private pin attached")).toBeVisible();
+	await press("Time");
+	const duration = owner.getByRole("spinbutton", { name: "Minutes" });
+	await duration.press("ArrowDown");
+	await expect(duration).toHaveAttribute("aria-valuenow", "45");
+	await duration.click({ position: { x: 38, y: 72 } });
+	await expect(duration).toHaveAttribute("aria-valuenow", "30");
+	expect((await new AxeBuilder({ page: owner }).analyze()).violations).toEqual(
+		[],
+	);
+	await press("Done");
+	await expect(owner.getByText(/· 30 min/).first()).toBeVisible();
 	const preview = async (service: string, hour: string) => {
+		await press("Category");
 		await owner
 			.getByRole("combobox", { name: "Service", exact: true })
 			.selectOption(service);
-		await owner
-			.getByRole("combobox", { name: "Start time" })
-			.selectOption(hour);
+		await press("Done");
+		await press("Time");
+		const wheel = owner.getByRole("spinbutton", { name: "Start hour" });
+		await wheel.press("Home");
+		for (let i = service === "water" ? 9 : 10; i < Number(hour); i++)
+			await wheel.press("ArrowUp");
+		await expect(wheel).toHaveAttribute("aria-valuenow", hour);
+		await press("Done");
 		const response = owner.waitForResponse((r) =>
 			r.url().endsWith("/api/board/preview"),
 		);

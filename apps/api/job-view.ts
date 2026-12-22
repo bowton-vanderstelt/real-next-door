@@ -1,6 +1,7 @@
-import type { Actor } from "./authority.ts";
-import { balance, authority, options, type Tx, type Job } from "./job-data.ts";
 import { State as S } from "../../packages/domain/index.ts";
+import { safeCopy } from "../../packages/domain/post.ts";
+import type { Actor } from "./authority.ts";
+import { authority, balance, type Job, options, type Tx } from "./job-data.ts";
 
 export async function dashboard(tx: Tx, a: Actor) {
 	const children =
@@ -82,7 +83,20 @@ export async function dashboard(tx: Tx, a: Actor) {
 			payment,
 			neighborhood,
 		} = j;
+		const [post] =
+			await tx`select title,description,estimate,pin_x is not null as located from job_posts where job=${id}`;
 		cards.push({
+			post:
+				post && !hidden.length
+					? {
+							title: owner ? post.title : safeCopy(post.title),
+							description: owner
+								? post.description
+								: safeCopy(post.description),
+							estimate: post.estimate,
+							located: post.located,
+						}
+					: null,
 			frozen: j.frozen,
 			pendingText,
 			child: guardian ? j.worker : null,
